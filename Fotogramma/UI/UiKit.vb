@@ -44,7 +44,7 @@ Namespace UI
         Public Function Group(title As String, content As Control) As GroupBox
             Dim g As New GroupBox With {.Text = title, .AutoSize = True, .AutoSizeMode = AutoSizeMode.GrowAndShrink,
                                         .Padding = New Padding(8, 6, 8, 8), .Margin = New Padding(4, 4, 4, 8), .Dock = DockStyle.Top}
-            content.Dock = DockStyle.Top
+            content.Dock = DockStyle.Fill
             g.Controls.Add(content)
             Return g
         End Function

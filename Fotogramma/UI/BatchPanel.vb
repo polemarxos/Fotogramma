@@ -173,6 +173,11 @@ Namespace UI
             Controls.Add(top)
             Controls.Add(bottom)
             settingsBox.Dock = DockStyle.Bottom
+            ' Το AutoSize του GroupBox υπολογίζει το ύψος σε μικρότερο πλάτος (με αναδίπλωση) και αφήνει κενό·
+            ' το ύψος ορίζεται από το πραγματικό πλάτος.
+            settingsBox.AutoSize = False
+            AddHandler settingsBox.SizeChanged, Sub() FitSettingsBox(settingsBox, grid)
+            AddHandler lv.ClientSizeChanged, Sub() FitLastColumn()
 
             _presetsHandler = Sub(s, e) If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(Sub() LoadPresets()) Else If Not IsDisposed Then LoadPresets()
             _encodersHandler = Sub(s, e) If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(Sub() UpdatePresetInfo())
@@ -183,15 +188,40 @@ Namespace UI
             UpdateTotals()
         End Sub
 
+        Private _fitting As Boolean
+
+        Private Sub FitSettingsBox(box As GroupBox, grid As TableLayoutPanel)
+            If _fitting Then Return
+            _fitting = True
+            Try
+                Dim inner = box.ClientSize.Width - box.Padding.Horizontal
+                If inner > 50 Then
+                    Dim h = grid.GetPreferredSize(New Size(inner, 0)).Height
+                    box.Height = h + box.Padding.Vertical + box.DisplayRectangle.Top - box.Padding.Top + 4
+                End If
+            Finally
+                _fitting = False
+            End Try
+        End Sub
+
+        Private Sub FitLastColumn()
+            If lv.Columns.Count = 0 Then Return
+            Dim others = 0
+            For i = 0 To lv.Columns.Count - 2
+                others += lv.Columns(i).Width
+            Next
+            lv.Columns(lv.Columns.Count - 1).Width = Math.Max(120, lv.ClientSize.Width - others - 2)
+        End Sub
+
         ''' <summary>Δείγμα λίστας για τα στιγμιότυπα του CI (χωρίς αρχεία).</summary>
         Friend Sub AddDemoJobs()
             Dim demo = {("Διακοπές 2026.mp4", JobStatus.Done, 1.0, 754.0), ("Γάμος – βίντεο.mkv", JobStatus.Running, 0.45, 3605.0),
                         ("clip_003.mov", JobStatus.Failed, 0.12, 42.0), ("Συναυλία.avi", JobStatus.Waiting, 0.0, 1820.0)}
             For Each d In demo
-                Dim info As New MediaInfo With {.Path = "C:\Videos" & d.Item1, .Duration = d.Item4, .Width = 1920, .Height = 1080, .VideoCodec = "h264"}
+                Dim info As New MediaInfo With {.Path = "C:\Videos\" & d.Item1, .Duration = d.Item4, .Width = 1920, .Height = 1080, .VideoCodec = "h264"}
                 info.Streams.Add(New StreamInfo With {.Kind = "video", .Codec = "h264"})
                 Dim job As New BatchJob With {.Path = info.Path, .Info = info, .Status = d.Item2, .Progress = d.Item3,
-                                              .OutputPath = If(d.Item2 = JobStatus.Waiting, "", "C:\Videos" & IO.Path.GetFileNameWithoutExtension(d.Item1) & "_fotogramma.mp4")}
+                                              .OutputPath = If(d.Item2 = JobStatus.Waiting, "", "C:\Videos\" & IO.Path.GetFileNameWithoutExtension(d.Item1) & "_fotogramma.mp4")}
                 job.Item = New ListViewItem({d.Item1, TimeUtil.ToDisplay(d.Item4, False), "1920×1080 h264", "", "", ""}) With {.Tag = job}
                 _jobs.Add(job)
                 lv.Items.Add(job.Item)
@@ -534,7 +564,9 @@ Namespace UI
                 e.Graphics.FillRectangle(b, e.Bounds)
             End Using
             If e.ColumnIndex = 4 AndAlso job IsNot Nothing Then
-                Dim r = Rectangle.Inflate(e.Bounds, -5, -5)
+                ' Μπάρα αριστερά, ποσοστό δεξιά (να μη σκεπάζεται το κείμενο).
+                Dim textW = 44
+                Dim r As New Rectangle(e.Bounds.X + 5, e.Bounds.Y + e.Bounds.Height \ 2 - 4, Math.Max(10, e.Bounds.Width - textW - 10), 8)
                 Using b As New SolidBrush(Theme.Back)
                     e.Graphics.FillRectangle(b, r)
                 End Using
@@ -545,7 +577,8 @@ Namespace UI
                     End Using
                 End If
                 Dim pct = If(job.Status = JobStatus.Waiting, "", (job.Progress * 100).ToString("0") & "%")
-                TextRenderer.DrawText(e.Graphics, pct, lv.Font, r, Theme.Fore, TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter)
+                Dim tr As New Rectangle(e.Bounds.Right - textW - 2, e.Bounds.Y, textW, e.Bounds.Height)
+                TextRenderer.DrawText(e.Graphics, pct, lv.Font, tr, Theme.Fore, TextFormatFlags.Right Or TextFormatFlags.VerticalCenter)
                 Return
             End If
             Dim color = Theme.Fore
