@@ -1,0 +1,73 @@
+Option Strict On
+Imports System.Drawing
+Imports System.Drawing.Imaging
+Imports System.IO
+Imports System.Windows.Forms
+Imports Fotogramma.Core
+
+Namespace UI
+
+    ''' <summary>
+    ''' "Fotogramma.exe --screenshots φάκελος": αποθηκεύει εικόνες όλων των παραθύρων σε σκούρο/ανοιχτό θέμα
+    ''' και στις δύο γλώσσες. Χρησιμοποιείται στο CI για έλεγχο του GUI και για τα στιγμιότυπα του README.
+    ''' Δεν αλλάζει τις αποθηκευμένες ρυθμίσεις.
+    ''' </summary>
+    Public Module Screenshots
+
+        Public Sub Capture(dir As String)
+            Directory.CreateDirectory(dir)
+            MainForm.ScreenshotMode = True
+            Dim original = AppState.Settings
+            For Each lang In {"el", "en"}
+                For Each isDark In {True, False}
+                    AppState.Settings = New AppSettings With {.Language = lang, .DarkTheme = isDark}
+                    Loc.Language = lang
+                    Theme.Dark = isDark
+                    AppState.ReloadPresets()
+                    Dim suffix = "_" & lang & If(isDark, "_dark", "_light")
+                    Using f As New MainForm(Array.Empty(Of String)())
+                        f.StartPosition = FormStartPosition.Manual
+                        f.Location = New Point(0, 0)
+                        f.Size = New Size(1360, 860)
+                        f.Show()
+                        Pump()
+                        f.SelectTab(True) : Pump()
+                        Save(f, Path.Combine(dir, "editor" & suffix & ".png"))
+                        f.SelectTab(False) : Pump()
+                        Save(f, Path.Combine(dir, "batch" & suffix & ".png"))
+                        f.Close()
+                    End Using
+                    Using f As New PresetEditorForm(BuiltInPresets.QualityWithLowSize(), False)
+                        f.StartPosition = FormStartPosition.Manual
+                        f.Show() : Pump()
+                        Save(f, Path.Combine(dir, "preset" & suffix & ".png"))
+                        f.Close()
+                    End Using
+                    Using f As New SettingsForm()
+                        f.StartPosition = FormStartPosition.Manual
+                        f.Show() : Pump()
+                        Save(f, Path.Combine(dir, "settings" & suffix & ".png"))
+                        f.Close()
+                    End Using
+                Next
+            Next
+            AppState.Settings = original
+        End Sub
+
+        Private Sub Pump()
+            For i = 1 To 20
+                Application.DoEvents()
+                Threading.Thread.Sleep(25)
+            Next
+        End Sub
+
+        Private Sub Save(f As Form, path As String)
+            Using bmp As New Bitmap(f.Width, f.Height)
+                f.DrawToBitmap(bmp, New Rectangle(0, 0, f.Width, f.Height))
+                bmp.Save(path, ImageFormat.Png)
+            End Using
+        End Sub
+
+    End Module
+
+End Namespace

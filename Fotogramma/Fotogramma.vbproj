@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>Fotogramma</RootNamespace>
+    <AssemblyName>Fotogramma</AssemblyName>
+    <StartupObject>Fotogramma.Program</StartupObject>
+    <MyType>WindowsFormsWithCustomSubMain</MyType>
+    <OptionStrict>On</OptionStrict>
+    <OptionInfer>On</OptionInfer>
+    <OptionExplicit>On</OptionExplicit>
+    <Version>1.0.0</Version>
+    <Product>Fotogramma</Product>
+    <Company>polemarxos</Company>
+    <Description>Video editor και batch video converter (ffmpeg)</Description>
+    <Copyright>polemarxos</Copyright>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <NeutralLanguage>el</NeutralLanguage>
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="LibVLCSharp.WinForms" Version="3.10.2" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
+  </ItemGroup>
+
+  <!-- Μόνο αναπαραγωγή χρειάζεται: χωρίς streaming/εγγραφή/οπτικοποιήσεις (λιγότερα MB) -->
+  <ItemGroup>
+    <VlcWindowsX64ExcludeFiles Include="plugins\gui\%2A" />
+    <VlcWindowsX64ExcludeFiles Include="plugins\lua\%2A" />
+    <VlcWindowsX64ExcludeFiles Include="plugins\visualization\%2A" />
+    <VlcWindowsX64ExcludeFiles Include="plugins\services_discovery\%2A" />
+    <VlcWindowsX64ExcludeFiles Include="plugins\stream_out\%2A" />
+    <VlcWindowsX64ExcludeFiles Include="plugins\access_output\%2A" />
+    <VlcWindowsX64ExcludeFiles Include="plugins\mux\%2A" />
+    <VlcWindowsX64ExcludeFiles Include="plugins\video_splitter\%2A" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\app.ico" />
+  </ItemGroup>
+
+</Project>

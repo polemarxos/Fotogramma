@@ -1,0 +1,377 @@
+Option Strict On
+Imports System.Drawing
+Imports System.Runtime.InteropServices
+Imports System.Threading
+Imports System.Windows.Forms
+Imports Fotogramma.Core
+
+Namespace UI
+
+    Public Class MainForm
+        Inherits Form
+
+        Private ReadOnly mainMenu As New MenuStrip
+        Private ReadOnly tabs As New ToolStrip With {.GripStyle = ToolStripGripStyle.Hidden, .Padding = New Padding(8, 4, 8, 4),
+                                                     .ImageScalingSize = New Size(20, 20), .AutoSize = True}
+        Private ReadOnly status As New StatusStrip With {.SizingGrip = True}
+        Private ReadOnly lblFfmpeg As New ToolStripStatusLabel With {.Spring = False}
+        Private ReadOnly lblGpu As New ToolStripStatusLabel
+        Private ReadOnly lblUpdate As New ToolStripStatusLabel With {.IsLink = True, .Visible = False}
+        Private ReadOnly host As New Panel With {.Dock = DockStyle.Fill}
+        Private ReadOnly editor As EditorPanel
+        Private ReadOnly batch As BatchPanel
+        Private ReadOnly tabEditor As New ToolStripButton With {.CheckOnClick = False, .Font = New Font("Segoe UI", 10.5F, FontStyle.Bold)}
+        Private ReadOnly tabBatch As New ToolStripButton With {.CheckOnClick = False, .Font = New Font("Segoe UI", 10.5F, FontStyle.Bold)}
+        Private ReadOnly tray As New NotifyIcon
+        Private ReadOnly _startupFiles As String()
+        Private _latest As AppUpdater.ReleaseInfo
+        Private ReadOnly _encodersHandler As EventHandler
+
+        Public Sub New(args As String())
+            _startupFiles = If(args, Array.Empty(Of String)())
+            Text = "Fotogramma " & AppVersion()
+            Icon = AppIcon()
+            Size = New Size(1360, 860)
+            MinimumSize = New Size(1000, 640)
+            StartPosition = FormStartPosition.CenterScreen
+            Font = New Font("Segoe UI", 9.5F)
+            KeyPreview = True
+
+            editor = New EditorPanel()
+            batch = New BatchPanel()
+            AddHandler editor.Finished, Sub(s, msg) Notify(msg)
+            AddHandler batch.Finished, Sub(s, msg) Notify(msg)
+
+            BuildMenu()
+
+            tabEditor.Text = "  " & Loc.L("tab.editor") & "  "
+            tabBatch.Text = "  " & Loc.L("tab.batch") & "  "
+            AddHandler tabEditor.Click, Sub() ShowTab(True)
+            AddHandler tabBatch.Click, Sub() ShowTab(False)
+            tabs.Items.AddRange({tabEditor, tabBatch})
+
+            lblFfmpeg.Text = "ffmpeg: …"
+            lblGpu.Text = Loc.L("gpu.detecting")
+            AddHandler lblUpdate.Click, Sub() InstallUpdate()
+            status.Items.AddRange({lblFfmpeg, New ToolStripStatusLabel("|") With {.ForeColor = Color.Gray}, lblGpu,
+                                   New ToolStripStatusLabel With {.Spring = True}, lblUpdate})
+
+            host.Controls.Add(editor)
+            host.Controls.Add(batch)
+            Controls.Add(host)
+            Controls.Add(tabs)
+            Controls.Add(mainMenu)
+            Controls.Add(status)
+            MainMenuStrip = mainMenu
+
+            tray.Icon = Icon
+            tray.Text = "Fotogramma"
+            AddHandler tray.BalloonTipClicked, Sub()
+                                                   If WindowState = FormWindowState.Minimized Then WindowState = FormWindowState.Normal
+                                                   Activate()
+                                               End Sub
+            _encodersHandler = Sub(s, e) If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(Sub() UpdateStatus())
+            AddHandler AppState.EncodersChanged, _encodersHandler
+
+            ShowTab(True)
+            Theme.Apply(Me)
+        End Sub
+
+        Public Shared Function AppVersion() As String
+            Dim v = Reflection.Assembly.GetExecutingAssembly().GetName().Version
+            If v Is Nothing Then Return ""
+            Return v.Major.ToString() & "." & v.Minor.ToString() & "." & Math.Max(0, v.Build).ToString()
+        End Function
+
+        Private Sub BuildMenu()
+            Dim mFile As New ToolStripMenuItem(Loc.L("menu.file"))
+            mFile.DropDownItems.Add(Loc.L("menu.open.editor"), Nothing, Sub()
+                                                                            ShowTab(True)
+                                                                            OpenForEditor()
+                                                                        End Sub)
+            mFile.DropDownItems.Add(Loc.L("menu.open.batch"), Nothing, Sub()
+                                                                           ShowTab(False)
+                                                                           OpenForBatch()
+                                                                       End Sub)
+            mFile.DropDownItems.Add(New ToolStripSeparator())
+            mFile.DropDownItems.Add(Loc.L("menu.exit"), Nothing, Sub() Close())
+
+            Dim mTools As New ToolStripMenuItem(Loc.L("menu.tools"))
+            mTools.DropDownItems.Add(Loc.L("batch.preset.import"), Nothing, Sub() BatchPanel.ImportHandBrake(Me))
+            mTools.DropDownItems.Add(Loc.L("menu.ffmpeg.update"), Nothing, Async Sub() Await UpdateFfmpegAsync(True))
+            mTools.DropDownItems.Add(Loc.L("menu.gpu.redetect"), Nothing, Async Sub()
+                                                                              lblGpu.Text = Loc.L("gpu.detecting")
+                                                                              AppState.Tools.Locate(AppState.Settings.FfmpegDir)
+                                                                              Await AppState.RefreshEncodersAsync()
+                                                                          End Sub)
+            mTools.DropDownItems.Add(Loc.L("menu.datafolder"), Nothing, Sub()
+                                                                            Try
+                                                                                IO.Directory.CreateDirectory(AppPaths.DataDir)
+                                                                                Process.Start("explorer.exe", """" & AppPaths.DataDir & """")
+                                                                            Catch
+                                                                            End Try
+                                                                        End Sub)
+            mTools.DropDownItems.Add(New ToolStripSeparator())
+            mTools.DropDownItems.Add(Loc.L("menu.settings"), Nothing, Sub() ShowSettings())
+
+            Dim mHelp As New ToolStripMenuItem(Loc.L("menu.help"))
+            mHelp.DropDownItems.Add(Loc.L("menu.shortcuts"), Nothing, Sub() AppState.ShowInfo(Me, Loc.L("help.shortcuts")))
+            mHelp.DropDownItems.Add(Loc.L("menu.checkupdates"), Nothing, Async Sub() Await CheckAppUpdateAsync(True))
+            mHelp.DropDownItems.Add(Loc.L("menu.github"), Nothing, Sub() OpenUrl("https://github.com/" & AppUpdater.Repo))
+            mHelp.DropDownItems.Add(New ToolStripSeparator())
+            mHelp.DropDownItems.Add(Loc.L("menu.about"), Nothing, Sub() ShowAbout())
+
+            mainMenu.Items.AddRange({mFile, mTools, mHelp})
+        End Sub
+
+        Private Sub ShowTab(editorTab As Boolean)
+            editor.Visible = editorTab
+            batch.Visible = Not editorTab
+            tabEditor.Checked = editorTab
+            tabBatch.Checked = Not editorTab
+            tabs.Invalidate()
+        End Sub
+
+        Private Sub OpenForEditor()
+            Using dlg As New OpenFileDialog With {.Multiselect = True, .Filter = Loc.L("filter.media")}
+                If dlg.ShowDialog(Me) = DialogResult.OK Then editor.AddFiles(dlg.FileNames)
+            End Using
+        End Sub
+
+        Private Sub OpenForBatch()
+            Using dlg As New OpenFileDialog With {.Multiselect = True, .Filter = Loc.L("filter.media")}
+                If dlg.ShowDialog(Me) = DialogResult.OK Then batch.AddPaths(dlg.FileNames)
+            End Using
+        End Sub
+
+        ''' <summary>Λειτουργία στιγμιότυπων (έλεγχος GUI στο CI): χωρίς δίκτυο/λήψεις/διάλογους.</summary>
+        Public Shared Property ScreenshotMode As Boolean
+
+        Public Sub SelectTab(editorTab As Boolean)
+            ShowTab(editorTab)
+        End Sub
+
+        Protected Overrides Async Sub OnShown(e As EventArgs)
+            MyBase.OnShown(e)
+            If ScreenshotMode Then Return
+            UpdateStatus()
+            If Not AppState.Tools.IsAvailable Then
+                If AppState.Confirm(Me, Loc.L("ffmpeg.missing.q")) Then
+                    Await UpdateFfmpegAsync(True)
+                End If
+            ElseIf AppState.Settings.AutoUpdateFfmpeg AndAlso AppState.Tools.IsManaged Then
+                Await UpdateFfmpegAsync(False)
+            End If
+            UpdateStatus()
+            Dim encTask = AppState.RefreshEncodersAsync()
+            If _startupFiles.Length > 0 Then
+                Dim files = _startupFiles.Where(Function(f) IO.File.Exists(f) OrElse IO.Directory.Exists(f)).ToList()
+                If files.Count = 1 AndAlso IO.File.Exists(files(0)) Then
+                    editor.AddFiles(files)
+                ElseIf files.Count > 0 Then
+                    ShowTab(False)
+                    batch.AddPaths(files)
+                End If
+            End If
+            Await encTask
+            If AppState.Settings.CheckUpdatesOnStart Then Await CheckAppUpdateAsync(False)
+        End Sub
+
+        Private Async Sub UpdateStatus()
+            If AppState.Tools.IsAvailable Then
+                Dim v = Await AppState.Tools.VersionAsync(CancellationToken.None)
+                lblFfmpeg.Text = "ffmpeg " & If(v = "", "✓", v)
+                lblFfmpeg.ForeColor = Theme.Fore
+                lblGpu.Text = Loc.L("gpu.label", AppState.GpuSummary())
+            Else
+                lblFfmpeg.Text = Loc.L("ffmpeg.notfound")
+                lblFfmpeg.ForeColor = Theme.Danger
+                lblGpu.Text = ""
+            End If
+        End Sub
+
+        ''' <summary>Λήψη/ενημέρωση του ffmpeg. Με interactive=False ενημερώνει σιωπηλά μόνο αν υπάρχει νεότερο.</summary>
+        Private Async Function UpdateFfmpegAsync(interactive As Boolean) As Task
+            If AppState.BusyCount > 0 Then
+                If interactive Then AppState.ShowInfo(Me, Loc.L("ffmpeg.busy"))
+                Return
+            End If
+            If interactive AndAlso AppState.Tools.IsAvailable AndAlso Not AppState.Tools.IsManaged Then
+                If Not AppState.Confirm(Me, Loc.L("ffmpeg.custom.q", AppState.Tools.FfmpegPath)) Then Return
+            End If
+            Dim info As FfmpegTools.DownloadInfo
+            Try
+                info = Await FfmpegTools.GetLatestBuildAsync(AppState.Http, CancellationToken.None)
+            Catch ex As Exception
+                If interactive Then AppState.ShowError(Me, Loc.L("ffmpeg.checkfail") & Environment.NewLine & ex.Message)
+                Return
+            End Try
+            If info Is Nothing Then
+                If interactive Then AppState.ShowError(Me, Loc.L("ffmpeg.checkfail"))
+                Return
+            End If
+            Dim installed = FfmpegTools.InstalledBuildStamp()
+            If installed = FfmpegTools.StampOf(info) AndAlso IO.File.Exists(IO.Path.Combine(FfmpegTools.ManagedDir, "ffmpeg.exe")) Then
+                If Not interactive Then Return
+                If Not AppState.Confirm(Me, Loc.L("ffmpeg.uptodate.q", info.Version)) Then
+                    AppState.Settings.FfmpegDir = ""
+                    AppState.Settings.Save()
+                    AppState.Tools.Locate("")
+                    UpdateStatus()
+                    Return
+                End If
+            End If
+            If Not interactive Then
+                ' Σιωπηλή ενημέρωση μόνο αν ο χρήστης έχει ήδη το ffmpeg της εφαρμογής.
+                lblFfmpeg.Text = Loc.L("ffmpeg.updating")
+            End If
+            Dim mb = (info.Size / 1048576.0).ToString("0")
+            Using dlg As New ProgressDialog(Loc.L("ffmpeg.download.title"), Loc.L("ffmpeg.download.msg", info.Version, mb),
+                                            Function(progress, ct) FfmpegTools.DownloadAsync(AppState.Http, info, progress, ct))
+                Dim r = dlg.ShowDialog(Me)
+                If r = DialogResult.Abort Then
+                    AppState.ShowError(Me, Loc.L("ffmpeg.downloadfail") & Environment.NewLine & dlg.ErrorMessage)
+                    Return
+                End If
+                If r <> DialogResult.OK Then Return
+            End Using
+            AppState.Settings.FfmpegDir = ""
+            AppState.Settings.Save()
+            AppState.Tools.Locate("")
+            UpdateStatus()
+            Await AppState.RefreshEncodersAsync()
+            If interactive Then AppState.ShowInfo(Me, Loc.L("ffmpeg.installed", info.Version))
+        End Function
+
+        Private Async Function CheckAppUpdateAsync(interactive As Boolean) As Task
+            Try
+                Dim r = Await AppUpdater.GetLatestAsync(AppState.Http, CancellationToken.None)
+                Dim current = AppUpdater.ParseVersion(AppVersion())
+                If AppUpdater.IsNewer(r.Version, current) AndAlso r.SetupUrl <> "" Then
+                    _latest = r
+                    lblUpdate.Text = Loc.L("update.available", r.Version.ToString(3))
+                    lblUpdate.Visible = True
+                    If interactive Then InstallUpdate()
+                ElseIf interactive Then
+                    AppState.ShowInfo(Me, Loc.L("update.none", AppVersion()))
+                End If
+            Catch ex As Exception
+                If interactive Then AppState.ShowError(Me, Loc.L("update.fail") & Environment.NewLine & ex.Message)
+            End Try
+        End Function
+
+        Private Sub InstallUpdate()
+            Dim r = _latest
+            If r Is Nothing Then Return
+            If AppState.BusyCount > 0 Then
+                AppState.ShowInfo(Me, Loc.L("update.busy"))
+                Return
+            End If
+            Dim notes = If(r.Notes, "").Trim()
+            If notes.Length > 1200 Then notes = notes.Substring(0, 1200) & "…"
+            If Not AppState.Confirm(Me, Loc.L("update.q", r.Version.ToString(3), AppVersion()) & If(notes <> "", Environment.NewLine & Environment.NewLine & notes, "")) Then Return
+            Dim setupPath As String = Nothing
+            Using dlg As New ProgressDialog(Loc.L("update.title"), Loc.L("update.downloading", r.Version.ToString(3)),
+                                            Async Function(progress, ct)
+                                                setupPath = Await AppUpdater.DownloadSetupAsync(AppState.Http, r, progress, ct)
+                                            End Function)
+                Dim res = dlg.ShowDialog(Me)
+                If res = DialogResult.Abort Then
+                    AppState.ShowError(Me, Loc.L("update.fail") & Environment.NewLine & dlg.ErrorMessage)
+                    Return
+                End If
+                If res <> DialogResult.OK OrElse setupPath Is Nothing Then Return
+            End Using
+            Try
+                Process.Start(New ProcessStartInfo(setupPath) With {.UseShellExecute = True, .Arguments = "/SILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTAPP"})
+                Application.Exit()
+            Catch ex As Exception
+                AppState.ShowError(Me, Loc.L("update.fail") & Environment.NewLine & ex.Message)
+            End Try
+        End Sub
+
+        Private Sub ShowSettings()
+            Using f As New SettingsForm()
+                If f.ShowDialog(Me) <> DialogResult.OK Then Return
+                batch.ApplySettings()
+                If f.FfmpegChanged Then
+                    AppState.Tools.Locate(AppState.Settings.FfmpegDir)
+                    UpdateStatus()
+                    Dim t = AppState.RefreshEncodersAsync()
+                End If
+                If f.NeedsRestart Then
+                    If AppState.BusyCount = 0 AndAlso AppState.Confirm(Me, Loc.L("set.restart.q")) Then
+                        Application.Restart()
+                    Else
+                        AppState.ShowInfo(Me, Loc.L("set.restart.later"))
+                    End If
+                End If
+            End Using
+        End Sub
+
+        Private Sub ShowAbout()
+            AppState.ShowInfo(Me, Loc.L("about.text", AppVersion(), "https://github.com/" & AppUpdater.Repo))
+        End Sub
+
+        Public Shared Sub OpenUrl(url As String)
+            Try
+                Process.Start(New ProcessStartInfo(url) With {.UseShellExecute = True})
+            Catch
+            End Try
+        End Sub
+
+        Private Sub Notify(message As String)
+            If Not AppState.Settings.NotifyWhenDone Then Return
+            Media.SystemSounds.Asterisk.Play()
+            If Not ContainsFocus OrElse WindowState = FormWindowState.Minimized Then
+                tray.Visible = True
+                tray.ShowBalloonTip(5000, "Fotogramma", message, ToolTipIcon.Info)
+                FlashTaskbar()
+            End If
+        End Sub
+
+        Private Sub FlashTaskbar()
+            If Not OperatingSystem.IsWindows() Then Return
+            Try
+                Dim fi As New FLASHWINFO With {.cbSize = CUInt(Marshal.SizeOf(GetType(FLASHWINFO))), .hwnd = Handle, .dwFlags = 3 Or 12, .uCount = 5, .dwTimeout = 0}
+                FlashWindowEx(fi)
+            Catch
+            End Try
+        End Sub
+
+        <StructLayout(LayoutKind.Sequential)>
+        Private Structure FLASHWINFO
+            Public cbSize As UInteger
+            Public hwnd As IntPtr
+            Public dwFlags As UInteger
+            Public uCount As UInteger
+            Public dwTimeout As UInteger
+        End Structure
+
+        <DllImport("user32.dll")>
+        Private Shared Function FlashWindowEx(ByRef pwfi As FLASHWINFO) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)
+            If (batch.IsRunning OrElse editor.IsBusy) AndAlso e.CloseReason = CloseReason.UserClosing Then
+                If Not AppState.Confirm(Me, Loc.L("exit.busy.q")) Then
+                    e.Cancel = True
+                    Return
+                End If
+            End If
+            batch.CancelAll()
+            editor.CancelWork()
+            tray.Visible = False
+            MyBase.OnFormClosing(e)
+        End Sub
+
+        Protected Overrides Sub Dispose(disposing As Boolean)
+            If disposing Then
+                RemoveHandler AppState.EncodersChanged, _encodersHandler
+                tray.Dispose()
+            End If
+            MyBase.Dispose(disposing)
+        End Sub
+    End Class
+
+End Namespace

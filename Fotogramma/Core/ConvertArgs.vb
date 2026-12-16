@@ -1,0 +1,251 @@
+Option Strict On
+Imports System.Globalization
+
+Namespace Core
+
+    Public Class BuildResult
+        Public Property Args As New List(Of String)
+        ''' <summary>Σημειώσεις για τον χρήστη (κλειδιά Loc, π.χ. "note.fallback").</summary>
+        Public Property Notes As New List(Of String)
+        Public Property UsedHardware As HardwareKind = HardwareKind.Cpu
+        Public Property Encoder As String = ""
+    End Class
+
+    ''' <summary>Χτίζει τα ορίσματα του ffmpeg για μετατροπή αρχείου με ένα preset.</summary>
+    Public Module ConvertArgs
+
+        Private ReadOnly TextSubCodecs As String() = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
+
+        Public Function CommonPrefix() As List(Of String)
+            Return New List(Of String) From {"-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1", "-nostats"}
+        End Function
+
+        Public Function Build(info As MediaInfo, p As Preset, outputPath As String, availableEncoders As ICollection(Of String),
+                              Optional cropValue As String = "") As BuildResult
+            Dim r As New BuildResult
+            Dim a = r.Args
+            a.AddRange(CommonPrefix())
+            a.AddRange({"-i", info.Path})
+
+            Dim container = p.Container.ToLowerInvariant()
+            Dim isMp4Like = container = "mp4" OrElse container = "mov" OrElse container = "m4a"
+            Dim audioOnly = p.IsAudioOnly OrElse Not info.HasVideo
+
+            ' --- αντιστοίχιση ροών ---
+            If Not audioOnly Then
+                Dim v = info.Streams.FirstOrDefault(Function(s) s.Kind = "video" AndAlso Not s.IsAttachedPicture)
+                a.AddRange({"-map", "0:" & If(v IsNot Nothing, v.Index.ToString(CultureInfo.InvariantCulture), "v:0")})
+            End If
+            Dim wantAudio = p.AudioCodec <> AudioCodecKind.None AndAlso p.AudioTracks <> TrackSelection.None AndAlso info.HasAudio
+            If wantAudio Then
+                a.AddRange({"-map", If(p.AudioTracks = TrackSelection.All, "0:a?", "0:a:0?")})
+            End If
+            Dim subCodec = ""
+            If Not audioOnly AndAlso p.SubtitleTracks <> TrackSelection.None AndAlso info.SubtitleCodecs.Any() Then
+                Dim chosen = If(p.SubtitleTracks = TrackSelection.All, info.SubtitleCodecs.ToList(), info.SubtitleCodecs.Take(1).ToList())
+                Dim allText = chosen.All(Function(c) TextSubCodecs.Contains(c))
+                If container = "mkv" Then
+                    subCodec = "copy"
+                ElseIf allText AndAlso (container = "mp4" OrElse container = "mov") Then
+                    subCodec = "mov_text"
+                ElseIf allText AndAlso container = "webm" Then
+                    subCodec = "webvtt"
+                Else
+                    r.Notes.Add("note.subs.skipped")
+                End If
+                If subCodec <> "" Then a.AddRange({"-map", If(p.SubtitleTracks = TrackSelection.All, "0:s?", "0:s:0?")})
+            End If
+
+            ' --- βίντεο ---
+            If audioOnly Then
+                a.Add("-vn")
+            Else
+                Dim fellBack As Boolean
+                Dim hw = Encoders.ResolveHardware(p.VideoCodec, p.Hardware, availableEncoders, fellBack)
+                If fellBack Then r.Notes.Add("note.fallback")
+                r.UsedHardware = hw
+                r.Encoder = Encoders.EncoderName(p.VideoCodec, hw)
+
+                Dim targetKbps = 0
+                If p.TargetSizeMB > 0 AndAlso p.VideoCodec <> VideoCodecKind.Copy Then
+                    targetKbps = TargetVideoKbps(p.TargetSizeMB, info.Duration, If(wantAudio, p.AudioBitrateKbps, 0))
+                    If targetKbps <= MinTargetKbps Then r.Notes.Add("note.target.toolong")
+                End If
+
+                If p.VideoCodec <> VideoCodecKind.Copy Then
+                    Dim vf = VideoFilters(info, p, cropValue)
+                    If vf.Count > 0 Then a.AddRange({"-vf", String.Join(",", vf)})
+                End If
+                a.AddRange(Encoders.VideoArgs(p, hw, targetKbps))
+                If p.VideoCodec <> VideoCodecKind.Copy Then
+                    a.AddRange({"-fps_mode", If(p.ConstantFrameRate OrElse p.Fps > 0, "cfr", "passthrough")})
+                End If
+                If p.VideoCodec = VideoCodecKind.H265 AndAlso (container = "mp4" OrElse container = "mov") Then a.AddRange({"-tag:v", "hvc1"})
+            End If
+
+            ' --- ήχος ---
+            If wantAudio Then
+                a.AddRange(AudioArgs(p, info))
+            Else
+                a.Add("-an")
+            End If
+
+            ' --- υπότιτλοι ---
+            If subCodec <> "" Then a.AddRange({"-c:s", subCodec}) Else a.Add("-sn")
+
+            a.AddRange({"-map_chapters", If(p.KeepChapters AndAlso Not audioOnly, "0", "-1")})
+            a.AddRange({"-map_metadata", If(p.KeepMetadata, "0", "-1")})
+            If isMp4Like AndAlso p.WebOptimized Then a.AddRange({"-movflags", "+faststart"})
+            a.AddRange({"-max_muxing_queue_size", "4096"})
+            a.Add(outputPath)
+            Return r
+        End Function
+
+        Public Function AudioArgs(p As Preset, info As MediaInfo) As List(Of String)
+            Dim a As New List(Of String)
+            Dim srcCodecs = info.Streams.Where(Function(s) s.Kind = "audio").Select(Function(s) s.Codec).Distinct().ToList()
+            If p.AudioTracks = TrackSelection.First Then srcCodecs = srcCodecs.Take(1).ToList()
+            Dim wanted = AudioCodecName(p.AudioCodec)
+            If p.AudioCodec = AudioCodecKind.Copy OrElse
+               (p.AudioCopyIfSame AndAlso srcCodecs.Count = 1 AndAlso SameAudioCodec(srcCodecs(0), p.AudioCodec)) Then
+                a.AddRange({"-c:a", "copy"})
+                Return a
+            End If
+            a.AddRange({"-c:a", wanted})
+            If p.AudioCodec <> AudioCodecKind.FLAC AndAlso p.AudioBitrateKbps > 0 Then
+                Dim br = p.AudioBitrateKbps
+                If p.AudioCodec = AudioCodecKind.AC3 Then br = Math.Min(640, br)
+                If p.AudioCodec = AudioCodecKind.MP3 Then br = Math.Min(320, br)
+                a.AddRange({"-b:a", br.ToString(CultureInfo.InvariantCulture) & "k"})
+            End If
+            If p.AudioChannels > 0 Then
+                Dim ch = p.AudioChannels
+                If p.AudioCodec = AudioCodecKind.MP3 Then ch = Math.Min(2, ch)
+                If p.AudioCodec = AudioCodecKind.AC3 Then ch = Math.Min(6, ch)
+                a.AddRange({"-ac", ch.ToString(CultureInfo.InvariantCulture)})
+            End If
+            Return a
+        End Function
+
+        Public Function AudioCodecName(k As AudioCodecKind) As String
+            Select Case k
+                Case AudioCodecKind.AAC : Return "aac"
+                Case AudioCodecKind.MP3 : Return "libmp3lame"
+                Case AudioCodecKind.Opus : Return "libopus"
+                Case AudioCodecKind.AC3 : Return "ac3"
+                Case AudioCodecKind.FLAC : Return "flac"
+                Case AudioCodecKind.Copy : Return "copy"
+            End Select
+            Return ""
+        End Function
+
+        Private Function SameAudioCodec(src As String, k As AudioCodecKind) As Boolean
+            Select Case k
+                Case AudioCodecKind.AAC : Return src = "aac"
+                Case AudioCodecKind.MP3 : Return src = "mp3"
+                Case AudioCodecKind.Opus : Return src = "opus"
+                Case AudioCodecKind.AC3 : Return src = "ac3"
+                Case AudioCodecKind.FLAC : Return src = "flac"
+            End Select
+            Return False
+        End Function
+
+        Public Function VideoFilters(info As MediaInfo, p As Preset, cropValue As String) As List(Of String)
+            Dim vf As New List(Of String)
+            Select Case p.Deinterlace
+                Case DeinterlaceMode.Auto : vf.Add("bwdif=mode=send_frame:parity=auto:deint=interlaced")
+                Case DeinterlaceMode.Always : vf.Add("bwdif=mode=send_frame:parity=auto:deint=all")
+            End Select
+
+            Dim w = info.DisplayWidth, h = info.DisplayHeight
+            If Not String.IsNullOrEmpty(cropValue) Then
+                vf.Add("crop=" & cropValue)
+                Dim parts = cropValue.Split(":"c)
+                Dim cw, ch As Integer
+                If parts.Length >= 2 AndAlso Integer.TryParse(parts(0), cw) AndAlso Integer.TryParse(parts(1), ch) Then
+                    w = cw : h = ch
+                End If
+            End If
+            If p.Denoise Then vf.Add("hqdn3d=2:1:2:3")
+
+            Dim scale = ScaleFilter(w, h, p.MaxWidth, p.MaxHeight, p.AllowUpscale)
+            If scale <> "" Then
+                vf.Add(scale)
+            ElseIf (w Mod 2 = 1 OrElse h Mod 2 = 1) AndAlso w > 0 Then
+                vf.Add("scale=trunc(iw/2)*2:trunc(ih/2)*2")
+            End If
+            If p.Sharpen Then vf.Add("unsharp=5:5:0.6:5:5:0")
+            If p.Grayscale Then vf.Add("hue=s=0")
+            If p.Fps > 0 Then vf.Add("fps=" & p.Fps.ToString("0.###", CultureInfo.InvariantCulture))
+            Return vf
+        End Function
+
+        ''' <summary>Φίλτρο scale ώστε η εικόνα να χωρά στο maxW×maxH (0 = χωρίς όριο). "" αν δεν χρειάζεται.</summary>
+        Public Function ScaleFilter(srcW As Integer, srcH As Integer, maxW As Integer, maxH As Integer, allowUpscale As Boolean) As String
+            If maxW <= 0 AndAlso maxH <= 0 Then Return ""
+            Dim known = srcW > 0 AndAlso srcH > 0
+            ' Κάθετο βίντεο (κινητό): το όριο "1080p" αφορά τη μικρή πλευρά, οπότε αντιστρέφουμε το κουτί.
+            If known AndAlso maxW > 0 AndAlso maxH > 0 AndAlso srcH > srcW AndAlso maxW > maxH Then
+                Dim t = maxW : maxW = maxH : maxH = t
+            End If
+            If known Then
+                Dim tooBig = (maxW > 0 AndAlso srcW > maxW) OrElse (maxH > 0 AndAlso srcH > maxH)
+                If Not tooBig AndAlso Not allowUpscale Then Return ""
+                If Not tooBig AndAlso allowUpscale Then
+                    Dim fitsExactly = (maxW > 0 AndAlso srcW = maxW) OrElse (maxH > 0 AndAlso srcH = maxH)
+                    If fitsExactly Then Return ""
+                End If
+            End If
+            If maxW > 0 AndAlso maxH > 0 Then
+                Return String.Format(CultureInfo.InvariantCulture, "scale=w={0}:h={1}:force_original_aspect_ratio=decrease:force_divisible_by=2", maxW, maxH)
+            ElseIf maxW > 0 Then
+                Return String.Format(CultureInfo.InvariantCulture, "scale=w={0}:h=-2", maxW)
+            Else
+                Return String.Format(CultureInfo.InvariantCulture, "scale=w=-2:h={0}", maxH)
+            End If
+        End Function
+
+        Public Const MinTargetKbps As Integer = 150
+
+        ''' <summary>Ρυθμός bit βίντεο (kbps) ώστε το αρχείο να είναι περίπου sizeMB.</summary>
+        Public Function TargetVideoKbps(sizeMB As Double, durationSec As Double, audioKbps As Integer) As Integer
+            If durationSec <= 0 Then Return 1500
+            Dim totalKbits = sizeMB * 8192.0 * 0.96
+            Dim v = totalKbits / durationSec - audioKbps
+            Return CInt(Math.Max(MinTargetKbps, Math.Floor(v)))
+        End Function
+
+        ''' <summary>Ορίσματα για ανίχνευση μαύρων λωρίδων (cropdetect) σε ένα τμήμα του αρχείου.</summary>
+        Public Function CropDetectArgs(path As String, startSec As Double, lengthSec As Double) As List(Of String)
+            Return New List(Of String) From {
+                "-hide_banner", "-nostdin", "-ss", TimeUtil.ToFfmpeg(startSec), "-i", path, "-t", TimeUtil.ToFfmpeg(lengthSec),
+                "-vf", "cropdetect=limit=24:round=2:reset=0", "-an", "-sn", "-f", "null", "-"}
+        End Function
+
+        ''' <summary>Βρίσκει την τελευταία τιμή crop=w:h:x:y στην έξοδο του cropdetect. "" αν δεν χρειάζεται crop.</summary>
+        Public Function ParseCropDetect(stderr As String, srcW As Integer, srcH As Integer) As String
+            If String.IsNullOrEmpty(stderr) Then Return ""
+            Dim idx = stderr.LastIndexOf("crop=", StringComparison.Ordinal)
+            If idx < 0 Then Return ""
+            Dim tail = stderr.Substring(idx + 5)
+            Dim endIdx = 0
+            While endIdx < tail.Length AndAlso (Char.IsDigit(tail(endIdx)) OrElse tail(endIdx) = ":"c OrElse tail(endIdx) = "-"c)
+                endIdx += 1
+            End While
+            Dim v = tail.Substring(0, endIdx)
+            Dim parts = v.Split(":"c)
+            If parts.Length <> 4 Then Return ""
+            Dim w, h, x, y As Integer
+            If Not (Integer.TryParse(parts(0), w) AndAlso Integer.TryParse(parts(1), h) AndAlso Integer.TryParse(parts(2), x) AndAlso Integer.TryParse(parts(3), y)) Then Return ""
+            If w <= 0 OrElse h <= 0 OrElse x < 0 OrElse y < 0 Then Return ""
+            ' Αγνοούμε μικρές διαφορές και αποτελέσματα που κόβουν υπερβολικά (π.χ. σκοτεινή σκηνή).
+            If srcW > 0 AndAlso srcH > 0 Then
+                If srcW - w < 8 AndAlso srcH - h < 8 Then Return ""
+                If w < srcW \ 2 OrElse h < srcH \ 2 Then Return ""
+            End If
+            Return v
+        End Function
+
+    End Module
+
+End Namespace

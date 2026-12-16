@@ -1,0 +1,118 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Δημιουργία release αν δεν υπάρχει για αυτή την έκδοση'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = ([xml](Get-Content "Fotogramma/Fotogramma.vbproj")).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v"
+
+      - name: Tests
+        run: dotnet test tests/Fotogramma.Tests/Fotogramma.Tests.vbproj -c Release
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          dotnet publish Fotogramma/Fotogramma.vbproj -c Release -r win-x64 --self-contained true `
+            -p:Version=$v -p:AssemblyVersion="$v.0" -p:FileVersion="$v.0" -o dist/app
+          if (!(Test-Path dist/app/Fotogramma.exe)) { throw "Fotogramma.exe missing" }
+          if (!(Test-Path dist/app/libvlc/win-x64/libvlc.dll)) { throw "libvlc missing" }
+
+      - name: GUI screenshots (έλεγχος GUI)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/app/Fotogramma.exe -ArgumentList '--screenshots', "$PWD/dist/screenshots" -PassThru
+          if (!$p.WaitForExit(120000)) { $p.Kill(); throw "Screenshot run timed out" }
+          if ($p.ExitCode -ne 0) { throw "Screenshot run failed: $($p.ExitCode)" }
+          $n = (Get-ChildItem dist/screenshots -Filter *.png).Count
+          Write-Host "$n screenshots"
+          if ($n -lt 16) { throw "Expected 16 screenshots, got $n" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: dist/screenshots/*.png
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=$v" "/DSourceDir=$PWD\dist\app" installer/Fotogramma.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Compress-Archive -Path dist/app/* -DestinationPath "dist/Fotogramma-win-x64-$v.zip"
+          Push-Location dist
+          $files = @("Fotogramma-Setup-$v.exe", "Fotogramma-win-x64-$v.zip")
+          ($files | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower(), $_ }) -join "`n" | Set-Content -NoNewline SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+          Pop-Location
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            dist/Fotogramma-Setup-*.exe
+            dist/Fotogramma-win-x64-*.zip
+            dist/SHA256SUMS.txt
+
+  release:
+    needs: build
+    # "[skip release]" στο μήνυμα του commit: μόνο build/tests/στιγμιότυπα, χωρίς release.
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip release]'))
+      || (github.event_name == 'workflow_dispatch' && inputs.create_release)
+      || github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
+
+      - name: Create release if this version has none
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ needs.build.outputs.version }}"
+          if gh release view "$v" >/dev/null 2>&1; then
+            echo "Release $v already exists – nothing to do."
+            exit 0
+          fi
+          notes=$(awk -v v="$v" '$0 ~ "^## "v"( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md)
+          [ -z "$notes" ] && notes="Fotogramma $v"
+          printf '%s\n\n**Λήψη:** `Fotogramma-Setup-%s.exe` (εγκατάσταση) ή `Fotogramma-win-x64-%s.zip` (φορητό).\n' "$notes" "$v" "$v" > notes.md
+          gh release create "$v" dist/* --title "Fotogramma $v" --notes-file notes.md --target "${{ github.sha }}"

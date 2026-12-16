@@ -1,0 +1,154 @@
+Option Strict On
+Imports System.IO
+Imports System.Text.Json
+Imports System.Text.Json.Serialization
+
+Namespace Core
+
+    Public Module AppPaths
+        ''' <summary>Για τα tests μπορεί να αλλάξει.</summary>
+        Public Property OverrideDataDir As String = ""
+
+        Public ReadOnly Property DataDir As String
+            Get
+                If OverrideDataDir <> "" Then Return OverrideDataDir
+                Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fotogramma")
+            End Get
+        End Property
+
+        Public ReadOnly Property TempDir As String
+            Get
+                Return Path.Combine(DataDir, "temp")
+            End Get
+        End Property
+    End Module
+
+    Public Class AppSettings
+        Public Property Language As String = "el"
+        Public Property DarkTheme As Boolean = True
+        Public Property FfmpegDir As String = ""
+        Public Property OutputDir As String = ""
+        ''' <summary>"" = δίπλα στο αρχικό αρχείο.</summary>
+        Public Property ParallelJobs As Integer = 1
+        Public Property LastPreset As String = BuiltInPresets.HandBrakeDefaultName
+        Public Property OutputSuffix As String = "_fotogramma"
+        Public Property CheckUpdatesOnStart As Boolean = True
+        Public Property NotifyWhenDone As Boolean = True
+        Public Property AutoUpdateFfmpeg As Boolean = True
+        Public Property LastFolder As String = ""
+        Public Property GifWidth As Integer = 480
+        Public Property GifFps As Integer = 15
+
+        Private Shared ReadOnly Options As New JsonSerializerOptions With {.WriteIndented = True}
+
+        Public Shared ReadOnly Property FilePath As String
+            Get
+                Return Path.Combine(AppPaths.DataDir, "settings.json")
+            End Get
+        End Property
+
+        Public Shared Function Load() As AppSettings
+            Try
+                If File.Exists(FilePath) Then
+                    Dim s = JsonSerializer.Deserialize(Of AppSettings)(File.ReadAllText(FilePath), Options)
+                    If s IsNot Nothing Then
+                        s.ParallelJobs = Math.Max(1, Math.Min(4, s.ParallelJobs))
+                        If s.Language <> "en" Then s.Language = "el"
+                        Return s
+                    End If
+                End If
+            Catch
+            End Try
+            Return New AppSettings
+        End Function
+
+        ''' <summary>Γράφει μόνο αν άλλαξε κάτι (λιγότερες εγγραφές στον δίσκο).</summary>
+        Public Sub Save()
+            Try
+                Directory.CreateDirectory(AppPaths.DataDir)
+                Dim json = JsonSerializer.Serialize(Me, Options)
+                If File.Exists(FilePath) AndAlso File.ReadAllText(FilePath) = json Then Return
+                Dim tmp = FilePath & ".tmp"
+                File.WriteAllText(tmp, json)
+                File.Move(tmp, FilePath, True)
+            Catch
+            End Try
+        End Sub
+    End Class
+
+    ''' <summary>Τα presets του χρήστη (τα ενσωματωμένα δεν αποθηκεύονται).</summary>
+    Public Class PresetStore
+        Private Shared ReadOnly Options As JsonSerializerOptions = MakeOptions()
+
+        Private Shared Function MakeOptions() As JsonSerializerOptions
+            Dim o As New JsonSerializerOptions With {.WriteIndented = True}
+            o.Converters.Add(New JsonStringEnumConverter())
+            Return o
+        End Function
+
+        Public Shared ReadOnly Property FilePath As String
+            Get
+                Return Path.Combine(AppPaths.DataDir, "presets.json")
+            End Get
+        End Property
+
+        Public Shared Function LoadUser() As List(Of Preset)
+            Try
+                If File.Exists(FilePath) Then
+                    Dim list = JsonSerializer.Deserialize(Of List(Of Preset))(File.ReadAllText(FilePath), Options)
+                    If list IsNot Nothing Then
+                        For Each p In list
+                            p.BuiltIn = False
+                        Next
+                        Return list.Where(Function(p) Not String.IsNullOrWhiteSpace(p.Name)).ToList()
+                    End If
+                End If
+            Catch
+            End Try
+            Return New List(Of Preset)
+        End Function
+
+        Public Shared Sub SaveUser(list As IEnumerable(Of Preset))
+            Directory.CreateDirectory(AppPaths.DataDir)
+            Dim json = JsonSerializer.Serialize(list.Where(Function(p) Not p.BuiltIn).ToList(), Options)
+            Dim tmp = FilePath & ".tmp"
+            File.WriteAllText(tmp, json)
+            File.Move(tmp, FilePath, True)
+        End Sub
+
+        Public Shared Function ToJson(p As Preset) As String
+            Return JsonSerializer.Serialize(p, Options)
+        End Function
+
+        Public Shared Function FromJson(json As String) As Preset
+            Return JsonSerializer.Deserialize(Of Preset)(json, Options)
+        End Function
+    End Class
+
+    Public Module OutputNaming
+        ''' <summary>Όνομα εξόδου που δεν υπάρχει ήδη: "βίντεο_fotogramma.mp4", "βίντεο_fotogramma (2).mp4"...</summary>
+        Public Function UniquePath(input As String, outputDir As String, suffix As String, extension As String, Optional reserved As ICollection(Of String) = Nothing) As String
+            Dim dir = If(String.IsNullOrWhiteSpace(outputDir), Path.GetDirectoryName(input), outputDir)
+            Dim baseName = Path.GetFileNameWithoutExtension(input) & If(suffix, "")
+            Dim ext = "." & extension.TrimStart("."c)
+            Dim candidate = Path.Combine(dir, baseName & ext)
+            Dim n = 2
+            While File.Exists(candidate) OrElse String.Equals(candidate, input, StringComparison.OrdinalIgnoreCase) OrElse
+                  (reserved IsNot Nothing AndAlso reserved.Contains(candidate))
+                candidate = Path.Combine(dir, baseName & " (" & n.ToString() & ")" & ext)
+                n += 1
+            End While
+            Return candidate
+        End Function
+
+        Public ReadOnly VideoExtensions As String() = {
+            ".mp4", ".mkv", ".mov", ".avi", ".wmv", ".webm", ".m4v", ".mpg", ".mpeg", ".ts", ".m2ts", ".mts", ".flv", ".3gp", ".vob", ".ogv", ".mxf"}
+        Public ReadOnly AudioExtensions As String() = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma", ".ac3"}
+
+        Public Function IsMediaFile(path As String) As Boolean
+            Dim e = IO.Path.GetExtension(path).ToLowerInvariant()
+            Return VideoExtensions.Contains(e) OrElse AudioExtensions.Contains(e)
+        End Function
+    End Module
+
+End Namespace

@@ -1,0 +1,60 @@
+; Inno Setup – εγκατάσταση ανά χρήστη (χωρίς δικαιώματα διαχειριστή),
+; ώστε η αυτόματη ενημέρωση να τρέχει σιωπηλά χωρίς UAC.
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
+#ifndef SourceDir
+  #define SourceDir "..\dist\app"
+#endif
+
+[Setup]
+AppId={{6E2B6A8C-3F1D-4C55-9C3E-5B1F7A0D9F42}
+AppName=Fotogramma
+AppVersion={#AppVersion}
+AppVerName=Fotogramma {#AppVersion}
+AppPublisher=polemarxos
+AppPublisherURL=https://github.com/polemarxos/Fotogramma
+AppSupportURL=https://github.com/polemarxos/Fotogramma/issues
+DefaultDirName={localappdata}\Programs\Fotogramma
+DefaultGroupName=Fotogramma
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+OutputDir=..\dist
+OutputBaseFilename=Fotogramma-Setup-{#AppVersion}
+SetupIconFile=..\Fotogramma\Assets\app.ico
+UninstallDisplayIcon={app}\Fotogramma.exe
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+CloseApplications=yes
+RestartApplications=no
+
+[Languages]
+; Τα ελληνικά δεν είναι στις επίσημες γλώσσες του Inno Setup· μπαίνουν μόνο αν υπάρχουν.
+#if FileExists(CompilerPath + "Languages\Unofficial\Greek.isl")
+Name: "greek"; MessagesFile: "compiler:Languages\Unofficial\Greek.isl"
+#elif FileExists(CompilerPath + "Languages\Greek.isl")
+Name: "greek"; MessagesFile: "compiler:Languages\Greek.isl"
+#endif
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[InstallDelete]
+; Παλιά plugins του LibVLC που μπορεί να μην υπάρχουν πια στη νέα έκδοση
+Type: filesandordirs; Name: "{app}\libvlc"
+
+[Files]
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\Fotogramma"; Filename: "{app}\Fotogramma.exe"
+Name: "{group}\{cm:UninstallProgram,Fotogramma}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\Fotogramma"; Filename: "{app}\Fotogramma.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\Fotogramma.exe"; Description: "{cm:LaunchProgram,Fotogramma}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Fotogramma.exe"; Flags: nowait; Check: WizardSilent

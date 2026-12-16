@@ -1,0 +1,154 @@
+Option Strict On
+Imports System.Globalization
+Imports System.Text.Json
+
+Namespace Core
+
+    Public Class StreamInfo
+        Public Property Index As Integer
+        Public Property Kind As String = ""          ' video / audio / subtitle
+        Public Property Codec As String = ""
+        Public Property Language As String = ""
+        Public Property Channels As Integer
+        Public Property IsAttachedPicture As Boolean
+    End Class
+
+    ''' <summary>Πληροφορίες αρχείου από το ffprobe (-print_format json -show_format -show_streams).</summary>
+    Public Class MediaInfo
+        Public Property Path As String = ""
+        Public Property Duration As Double
+        Public Property Width As Integer
+        Public Property Height As Integer
+        Public Property Fps As Double
+        Public Property VideoCodec As String = ""
+        Public Property AudioCodec As String = ""
+        Public Property Interlaced As Boolean
+        Public Property Rotation As Integer
+        Public Property Streams As New List(Of StreamInfo)
+
+        Public ReadOnly Property HasVideo As Boolean
+            Get
+                Return Streams.Any(Function(s) s.Kind = "video" AndAlso Not s.IsAttachedPicture)
+            End Get
+        End Property
+
+        Public ReadOnly Property HasAudio As Boolean
+            Get
+                Return Streams.Any(Function(s) s.Kind = "audio")
+            End Get
+        End Property
+
+        Public ReadOnly Property SubtitleCodecs As IEnumerable(Of String)
+            Get
+                Return Streams.Where(Function(s) s.Kind = "subtitle").Select(Function(s) s.Codec)
+            End Get
+        End Property
+
+        ''' <summary>Πλάτος/ύψος όπως εμφανίζεται (λαμβάνει υπόψη την περιστροφή κινητού).</summary>
+        Public ReadOnly Property DisplayWidth As Integer
+            Get
+                Return If(Math.Abs(Rotation) Mod 180 = 90, Height, Width)
+            End Get
+        End Property
+
+        Public ReadOnly Property DisplayHeight As Integer
+            Get
+                Return If(Math.Abs(Rotation) Mod 180 = 90, Width, Height)
+            End Get
+        End Property
+
+        Public Shared Function ParseFfprobeJson(json As String, Optional path As String = "") As MediaInfo
+            Dim info As New MediaInfo With {.Path = path}
+            Using doc = JsonDocument.Parse(json)
+                Dim root = doc.RootElement
+                Dim fmt As JsonElement
+                If root.TryGetProperty("format", fmt) Then
+                    info.Duration = GetDouble(fmt, "duration")
+                End If
+                Dim streams As JsonElement
+                If root.TryGetProperty("streams", streams) AndAlso streams.ValueKind = JsonValueKind.Array Then
+                    For Each s In streams.EnumerateArray()
+                        Dim si As New StreamInfo With {
+                            .Index = CInt(GetDouble(s, "index")),
+                            .Kind = GetString(s, "codec_type"),
+                            .Codec = GetString(s, "codec_name"),
+                            .Channels = CInt(GetDouble(s, "channels"))
+                        }
+                        Dim tags As JsonElement
+                        If s.TryGetProperty("tags", tags) AndAlso tags.ValueKind = JsonValueKind.Object Then
+                            si.Language = GetString(tags, "language")
+                            If si.Kind = "video" AndAlso info.Rotation = 0 Then
+                                Dim r = GetString(tags, "rotate")
+                                Dim rv As Integer
+                                If Integer.TryParse(r, rv) Then info.Rotation = rv
+                            End If
+                        End If
+                        Dim disp As JsonElement
+                        If s.TryGetProperty("disposition", disp) AndAlso disp.ValueKind = JsonValueKind.Object Then
+                            si.IsAttachedPicture = GetDouble(disp, "attached_pic") = 1
+                        End If
+                        info.Streams.Add(si)
+
+                        If si.Kind = "video" AndAlso Not si.IsAttachedPicture AndAlso info.VideoCodec = "" Then
+                            info.VideoCodec = si.Codec
+                            info.Width = CInt(GetDouble(s, "width"))
+                            info.Height = CInt(GetDouble(s, "height"))
+                            info.Fps = ParseRate(GetString(s, "avg_frame_rate"))
+                            If info.Fps <= 0 Then info.Fps = ParseRate(GetString(s, "r_frame_rate"))
+                            Dim fo = GetString(s, "field_order")
+                            info.Interlaced = fo <> "" AndAlso fo <> "progressive" AndAlso fo <> "unknown"
+                            If info.Duration <= 0 Then info.Duration = GetDouble(s, "duration")
+                            Dim sdl As JsonElement
+                            If s.TryGetProperty("side_data_list", sdl) AndAlso sdl.ValueKind = JsonValueKind.Array Then
+                                For Each sd In sdl.EnumerateArray()
+                                    Dim rot As JsonElement
+                                    If sd.TryGetProperty("rotation", rot) AndAlso rot.ValueKind = JsonValueKind.Number Then
+                                        info.Rotation = CInt(rot.GetDouble())
+                                    End If
+                                Next
+                            End If
+                        ElseIf si.Kind = "audio" AndAlso info.AudioCodec = "" Then
+                            info.AudioCodec = si.Codec
+                            If info.Duration <= 0 Then info.Duration = GetDouble(s, "duration")
+                        End If
+                    Next
+                End If
+            End Using
+            Return info
+        End Function
+
+        Public Shared Function ParseRate(rate As String) As Double
+            If String.IsNullOrEmpty(rate) Then Return 0
+            Dim p = rate.Split("/"c)
+            Dim a, b As Double
+            If p.Length = 2 AndAlso Double.TryParse(p(0), NumberStyles.Float, CultureInfo.InvariantCulture, a) AndAlso
+               Double.TryParse(p(1), NumberStyles.Float, CultureInfo.InvariantCulture, b) AndAlso b <> 0 Then
+                Return a / b
+            End If
+            Dim v As Double
+            If Double.TryParse(rate, NumberStyles.Float, CultureInfo.InvariantCulture, v) Then Return v
+            Return 0
+        End Function
+
+        Private Shared Function GetString(e As JsonElement, name As String) As String
+            Dim v As JsonElement
+            If e.TryGetProperty(name, v) Then
+                If v.ValueKind = JsonValueKind.String Then Return v.GetString()
+                If v.ValueKind = JsonValueKind.Number Then Return v.GetRawText()
+            End If
+            Return ""
+        End Function
+
+        Private Shared Function GetDouble(e As JsonElement, name As String) As Double
+            Dim v As JsonElement
+            If Not e.TryGetProperty(name, v) Then Return 0
+            If v.ValueKind = JsonValueKind.Number Then Return v.GetDouble()
+            If v.ValueKind = JsonValueKind.String Then
+                Dim d As Double
+                If Double.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, d) Then Return d
+            End If
+            Return 0
+        End Function
+    End Class
+
+End Namespace

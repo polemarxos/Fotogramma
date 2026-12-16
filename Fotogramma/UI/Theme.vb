@@ -1,0 +1,350 @@
+Option Strict On
+Imports System.Drawing
+Imports System.Runtime.InteropServices
+Imports System.Windows.Forms
+
+Namespace UI
+
+    ''' <summary>Σκούρο/ανοιχτό θέμα για όλα τα controls.</summary>
+    Public Module Theme
+
+        Public Property Dark As Boolean = True
+
+        Public ReadOnly Accent As Color = Color.FromArgb(255, 106, 61)
+        Public ReadOnly Accent2 As Color = Color.FromArgb(255, 176, 32)
+
+        Public ReadOnly Property Back As Color
+            Get
+                Return If(Dark, Color.FromArgb(30, 31, 34), Color.FromArgb(243, 243, 245))
+            End Get
+        End Property
+
+        Public ReadOnly Property Surface As Color
+            Get
+                Return If(Dark, Color.FromArgb(43, 45, 49), Color.White)
+            End Get
+        End Property
+
+        Public ReadOnly Property Surface2 As Color
+            Get
+                Return If(Dark, Color.FromArgb(56, 58, 64), Color.FromArgb(228, 229, 233))
+            End Get
+        End Property
+
+        Public ReadOnly Property Fore As Color
+            Get
+                Return If(Dark, Color.FromArgb(230, 230, 232), Color.FromArgb(28, 28, 30))
+            End Get
+        End Property
+
+        Public ReadOnly Property Muted As Color
+            Get
+                Return If(Dark, Color.FromArgb(160, 162, 168), Color.FromArgb(100, 102, 108))
+            End Get
+        End Property
+
+        Public ReadOnly Property Border As Color
+            Get
+                Return If(Dark, Color.FromArgb(70, 72, 78), Color.FromArgb(200, 202, 208))
+            End Get
+        End Property
+
+        Public ReadOnly Property Success As Color
+            Get
+                Return If(Dark, Color.FromArgb(94, 201, 135), Color.FromArgb(24, 128, 64))
+            End Get
+        End Property
+
+        Public ReadOnly Property Danger As Color
+            Get
+                Return If(Dark, Color.FromArgb(240, 100, 100), Color.FromArgb(190, 30, 30))
+            End Get
+        End Property
+
+        Public Sub Apply(root As Control)
+            ApplyOne(root)
+            For Each c As Control In root.Controls
+                Apply(c)
+            Next
+        End Sub
+
+        Private Sub ApplyOne(c As Control)
+            Select Case True
+                Case TypeOf c Is Form
+                    c.BackColor = Back : c.ForeColor = Fore
+                    DarkTitleBar(DirectCast(c, Form))
+                Case TypeOf c Is Button
+                    Dim b = DirectCast(c, Button)
+                    b.FlatStyle = FlatStyle.Flat
+                    b.UseVisualStyleBackColor = False
+                    If TypeOf b.Tag Is String AndAlso CStr(b.Tag) = "accent" Then
+                        b.BackColor = Accent : b.ForeColor = Color.White
+                        b.FlatAppearance.BorderColor = Accent
+                    Else
+                        b.BackColor = Surface2 : b.ForeColor = Fore
+                        b.FlatAppearance.BorderColor = Border
+                    End If
+                Case TypeOf c Is TextBox, TypeOf c Is NumericUpDown, TypeOf c Is ComboBox, TypeOf c Is ListBox
+                    c.BackColor = Surface : c.ForeColor = Fore
+                    If TypeOf c Is ComboBox Then DirectCast(c, ComboBox).FlatStyle = FlatStyle.Flat
+                    If TypeOf c Is TextBox Then DirectCast(c, TextBox).BorderStyle = BorderStyle.FixedSingle
+                    If TypeOf c Is ListBox Then
+                        DirectCast(c, ListBox).BorderStyle = BorderStyle.FixedSingle
+                        DarkScrollbars(c)
+                    End If
+                Case TypeOf c Is ListView
+                    c.BackColor = Surface : c.ForeColor = Fore
+                    DarkScrollbars(c)
+                Case TypeOf c Is GroupBox
+                    c.BackColor = Back : c.ForeColor = Accent2
+                    For Each child As Control In c.Controls
+                        ApplyOne(child)
+                    Next
+                Case TypeOf c Is CheckBox, TypeOf c Is RadioButton
+                    c.ForeColor = Fore
+                    DirectCast(c, ButtonBase).FlatStyle = FlatStyle.Standard
+                Case TypeOf c Is LinkLabel
+                    Dim l = DirectCast(c, LinkLabel)
+                    l.LinkColor = Accent2 : l.ActiveLinkColor = Accent
+                Case TypeOf c Is Label
+                    If Not (TypeOf c.Tag Is String AndAlso CStr(c.Tag) = "keepcolor") Then c.ForeColor = If(TypeOf c.Tag Is String AndAlso CStr(c.Tag) = "muted", Muted, Fore)
+                Case TypeOf c Is ToolStrip
+                    Dim ts = DirectCast(c, ToolStrip)
+                    ts.Renderer = New DarkRenderer()
+                    ts.BackColor = Back : ts.ForeColor = Fore
+                    For Each it As ToolStripItem In ts.Items
+                        ApplyItem(it)
+                    Next
+                Case TypeOf c Is TrackBar
+                    c.BackColor = Back
+                Case TypeOf c Is ProgressBar
+                Case TypeOf c Is Panel, TypeOf c Is SplitContainer, TypeOf c Is TableLayoutPanel, TypeOf c Is FlowLayoutPanel, TypeOf c Is UserControl
+                    If Not (TypeOf c.Tag Is String AndAlso CStr(c.Tag) = "keepcolor") Then
+                        c.BackColor = Back : c.ForeColor = Fore
+                    End If
+                    If TypeOf c Is Panel AndAlso DirectCast(c, Panel).AutoScroll Then DarkScrollbars(c)
+            End Select
+        End Sub
+
+        Private Sub ApplyItem(it As ToolStripItem)
+            it.ForeColor = Fore
+            Dim dd = TryCast(it, ToolStripDropDownItem)
+            If dd IsNot Nothing Then
+                dd.DropDown.BackColor = Surface
+                dd.DropDown.ForeColor = Fore
+                dd.DropDown.Renderer = New DarkRenderer()
+                For Each sub_ As ToolStripItem In dd.DropDownItems
+                    ApplyItem(sub_)
+                Next
+            End If
+        End Sub
+
+        Private Sub DarkScrollbars(c As Control)
+            If Not OperatingSystem.IsWindows() Then Return
+            Dim apply = Sub()
+                            Try
+                                SetWindowTheme(c.Handle, If(Dark, "DarkMode_Explorer", "Explorer"), Nothing)
+                            Catch
+                            End Try
+                        End Sub
+            If c.IsHandleCreated Then apply() Else AddHandler c.HandleCreated, Sub(s, e) apply()
+        End Sub
+
+        Public Sub DarkTitleBar(f As Form)
+            If Not OperatingSystem.IsWindows() Then Return
+            Dim apply = Sub()
+                            Try
+                                Dim v = If(Dark, 1, 0)
+                                DwmSetWindowAttribute(f.Handle, 20, v, 4)
+                            Catch
+                            End Try
+                        End Sub
+            If f.IsHandleCreated Then apply() Else AddHandler f.HandleCreated, Sub(s, e) apply()
+        End Sub
+
+        <DllImport("dwmapi.dll")>
+        Private Function DwmSetWindowAttribute(hwnd As IntPtr, attr As Integer, ByRef value As Integer, size As Integer) As Integer
+        End Function
+
+        <DllImport("uxtheme.dll", CharSet:=CharSet.Unicode)>
+        Private Function SetWindowTheme(hwnd As IntPtr, appName As String, idList As String) As Integer
+        End Function
+
+        Public Class DarkRenderer
+            Inherits ToolStripProfessionalRenderer
+
+            Public Sub New()
+                MyBase.New(New DarkColors())
+                RoundedEdges = False
+            End Sub
+
+            Protected Overrides Sub OnRenderItemText(e As ToolStripItemTextRenderEventArgs)
+                Dim chk = TryCast(e.Item, ToolStripButton)
+                If chk IsNot Nothing AndAlso chk.Checked Then
+                    e.TextColor = Accent
+                ElseIf Not e.Item.Enabled Then
+                    e.TextColor = Muted
+                Else
+                    e.TextColor = Fore
+                End If
+                MyBase.OnRenderItemText(e)
+            End Sub
+
+            Protected Overrides Sub OnRenderArrow(e As ToolStripArrowRenderEventArgs)
+                e.ArrowColor = Fore
+                MyBase.OnRenderArrow(e)
+            End Sub
+        End Class
+
+        Private Class DarkColors
+            Inherits ProfessionalColorTable
+            Public Overrides ReadOnly Property ToolStripGradientBegin As Color
+                Get
+                    Return Back
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ToolStripGradientMiddle As Color
+                Get
+                    Return Back
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ToolStripGradientEnd As Color
+                Get
+                    Return Back
+                End Get
+            End Property
+            Public Overrides ReadOnly Property MenuStripGradientBegin As Color
+                Get
+                    Return Back
+                End Get
+            End Property
+            Public Overrides ReadOnly Property MenuStripGradientEnd As Color
+                Get
+                    Return Back
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ToolStripDropDownBackground As Color
+                Get
+                    Return Surface
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ImageMarginGradientBegin As Color
+                Get
+                    Return Surface
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ImageMarginGradientMiddle As Color
+                Get
+                    Return Surface
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ImageMarginGradientEnd As Color
+                Get
+                    Return Surface
+                End Get
+            End Property
+            Public Overrides ReadOnly Property MenuItemSelected As Color
+                Get
+                    Return Surface2
+                End Get
+            End Property
+            Public Overrides ReadOnly Property MenuItemSelectedGradientBegin As Color
+                Get
+                    Return Surface2
+                End Get
+            End Property
+            Public Overrides ReadOnly Property MenuItemSelectedGradientEnd As Color
+                Get
+                    Return Surface2
+                End Get
+            End Property
+            Public Overrides ReadOnly Property MenuItemPressedGradientBegin As Color
+                Get
+                    Return Surface2
+                End Get
+            End Property
+            Public Overrides ReadOnly Property MenuItemPressedGradientEnd As Color
+                Get
+                    Return Surface2
+                End Get
+            End Property
+            Public Overrides ReadOnly Property MenuItemBorder As Color
+                Get
+                    Return Border
+                End Get
+            End Property
+            Public Overrides ReadOnly Property MenuBorder As Color
+                Get
+                    Return Border
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ButtonSelectedHighlight As Color
+                Get
+                    Return Surface2
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ButtonSelectedGradientBegin As Color
+                Get
+                    Return Surface2
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ButtonSelectedGradientEnd As Color
+                Get
+                    Return Surface2
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ButtonCheckedGradientBegin As Color
+                Get
+                    Return Surface
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ButtonCheckedGradientEnd As Color
+                Get
+                    Return Surface
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ButtonPressedGradientBegin As Color
+                Get
+                    Return Surface2
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ButtonPressedGradientEnd As Color
+                Get
+                    Return Surface2
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ButtonSelectedBorder As Color
+                Get
+                    Return Border
+                End Get
+            End Property
+            Public Overrides ReadOnly Property ToolStripBorder As Color
+                Get
+                    Return Back
+                End Get
+            End Property
+            Public Overrides ReadOnly Property SeparatorDark As Color
+                Get
+                    Return Border
+                End Get
+            End Property
+            Public Overrides ReadOnly Property SeparatorLight As Color
+                Get
+                    Return Back
+                End Get
+            End Property
+            Public Overrides ReadOnly Property StatusStripGradientBegin As Color
+                Get
+                    Return Back
+                End Get
+            End Property
+            Public Overrides ReadOnly Property StatusStripGradientEnd As Color
+                Get
+                    Return Back
+                End Get
+            End Property
+        End Class
+
+    End Module
+
+End Namespace
