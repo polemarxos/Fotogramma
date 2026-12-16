@@ -30,8 +30,7 @@ Namespace UI
             FormBorderStyle = FormBorderStyle.FixedDialog
             MinimizeBox = False : MaximizeBox = False
             ShowInTaskbar = False
-            AutoSize = True
-            AutoSizeMode = AutoSizeMode.GrowAndShrink
+            ClientSize = New Size(640, 400)
             Padding = New Padding(12)
 
             Dim s = AppState.Settings
@@ -50,7 +49,8 @@ Namespace UI
             chkNotify.Text = Loc.L("set.notify") : chkNotify.Checked = s.NotifyWhenDone
 
             Dim g = UiKit.Grid()
-            g.Dock = DockStyle.Top
+            g.Dock = DockStyle.Fill
+            g.AutoSize = False
             AddRow(g, Loc.L("set.language"), cbLang)
             AddRow(g, Loc.L("set.theme"), cbTheme)
             AddRow(g, Loc.L("set.ffmpeg"), Flow(txtFfmpeg, Btn("…", AddressOf BrowseFfmpeg)))

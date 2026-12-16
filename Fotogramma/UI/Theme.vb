@@ -86,7 +86,16 @@ Namespace UI
                     End If
                 Case TypeOf c Is TextBox, TypeOf c Is NumericUpDown, TypeOf c Is ComboBox, TypeOf c Is ListBox
                     c.BackColor = Surface : c.ForeColor = Fore
-                    If TypeOf c Is ComboBox Then DirectCast(c, ComboBox).FlatStyle = FlatStyle.Flat
+                    If TypeOf c Is ComboBox Then
+                        Dim cb = DirectCast(c, ComboBox)
+                        cb.FlatStyle = FlatStyle.Flat
+                        If Dark AndAlso cb.DropDownStyle = ComboBoxStyle.DropDownList AndAlso cb.DrawMode = DrawMode.Normal Then
+                            ' Τα DropDownList δεν δέχονται σκούρο φόντο από μόνα τους.
+                            cb.DrawMode = DrawMode.OwnerDrawFixed
+                            cb.ItemHeight = Math.Max(cb.ItemHeight, cb.Font.Height + 4)
+                            AddHandler cb.DrawItem, AddressOf DrawComboItem
+                        End If
+                    End If
                     If TypeOf c Is TextBox Then DirectCast(c, TextBox).BorderStyle = BorderStyle.FixedSingle
                     If TypeOf c Is ListBox Then
                         DirectCast(c, ListBox).BorderStyle = BorderStyle.FixedSingle
@@ -124,6 +133,26 @@ Namespace UI
                     End If
                     If TypeOf c Is Panel AndAlso DirectCast(c, Panel).AutoScroll Then DarkScrollbars(c)
             End Select
+        End Sub
+
+        Private Sub DrawComboItem(sender As Object, e As DrawItemEventArgs)
+            Dim cb = DirectCast(sender, ComboBox)
+            Dim selected = (e.State And DrawItemState.Selected) = DrawItemState.Selected AndAlso (e.State And DrawItemState.ComboBoxEdit) = 0
+            Dim bg = If(selected, Surface2, Surface)
+            Using b As New SolidBrush(bg)
+                e.Graphics.FillRectangle(b, e.Bounds)
+            End Using
+            If e.Index >= 0 Then
+                Dim text = cb.GetItemText(cb.Items(e.Index))
+                Dim fg = If(cb.Enabled, Fore, Muted)
+                TextRenderer.DrawText(e.Graphics, text, cb.Font, Rectangle.Inflate(e.Bounds, -3, 0), fg,
+                                      TextFormatFlags.VerticalCenter Or TextFormatFlags.Left Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
+            End If
+            If selected Then
+                Using p As New Pen(Accent)
+                    e.Graphics.DrawRectangle(p, e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1)
+                End Using
+            End If
         End Sub
 
         Private Sub ApplyItem(it As ToolStripItem)

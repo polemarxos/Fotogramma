@@ -151,6 +151,10 @@ Namespace UI
             ShowTab(editorTab)
         End Sub
 
+        Friend Sub AddDemoJobs()
+            batch.AddDemoJobs()
+        End Sub
+
         Protected Overrides Async Sub OnShown(e As EventArgs)
             MyBase.OnShown(e)
             If ScreenshotMode Then Return

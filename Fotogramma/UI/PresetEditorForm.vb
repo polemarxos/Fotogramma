@@ -27,7 +27,7 @@ Namespace UI
         Private ReadOnly lblSpeed As Label = Lbl("", True)
         Private ReadOnly cbRes As ComboBox = Combo(180)
         Private ReadOnly chkUpscale As New CheckBox With {.AutoSize = True}
-        Private ReadOnly cbFps As ComboBox = Combo(120)
+        Private ReadOnly cbFps As ComboBox = Combo(170)
         Private ReadOnly chkCfr As New CheckBox With {.AutoSize = True}
         Private ReadOnly cbDeint As ComboBox = Combo(220)
         Private ReadOnly chkCrop As New CheckBox With {.AutoSize = True}

@@ -46,8 +46,8 @@ Namespace UI
         Private ReadOnly numCropH As NumericUpDown = Num(0, 16384, 0, 0, 64)
         Private ReadOnly chkMute As New CheckBox With {.AutoSize = True}
         Private ReadOnly numVolume As NumericUpDown = Num(0, 400, 100, 0, 64)
-        Private ReadOnly txtAudio As New TextBox With {.Width = 210, .ReadOnly = True, .Margin = New Padding(3, 5, 3, 3)}
-        Private ReadOnly txtSubs As New TextBox With {.Width = 210, .ReadOnly = True, .Margin = New Padding(3, 5, 3, 3)}
+        Private ReadOnly txtAudio As New TextBox With {.Width = 190, .ReadOnly = True, .Margin = New Padding(3, 5, 3, 3)}
+        Private ReadOnly txtSubs As New TextBox With {.Width = 190, .ReadOnly = True, .Margin = New Padding(3, 5, 3, 3)}
         Private ReadOnly rbBurn As New RadioButton With {.AutoSize = True, .Checked = True}
         Private ReadOnly rbSoft As New RadioButton With {.AutoSize = True}
         Private ReadOnly cbSpeed As ComboBox = Combo(110)
@@ -126,7 +126,7 @@ Namespace UI
             Dim clipBox As New TableLayoutPanel With {.ColumnCount = 1, .AutoSize = True, .Width = 360}
             clipBox.Controls.Add(lstClips)
             clipBox.Controls.Add(clipButtons)
-            clipBox.Controls.Add(Lbl(Loc.L("ed.clip.hint"), True))
+            clipBox.Controls.Add(Hint(Loc.L("ed.clip.hint")))
             lstClips.Width = 350
             AddHandler lstClips.SelectedIndexChanged, AddressOf ClipSelected
             AddHandler lstClips.DragEnter, AddressOf OnDragEnterFiles
@@ -146,7 +146,7 @@ Namespace UI
             AddRow(img, "", Flow(Lbl(Loc.L("ed.crop.w")), numCropW, Lbl(Loc.L("ed.crop.h")), numCropH))
             AddRow(img, "", Flow(Btn(Loc.L("ed.crop.auto"), AddressOf AutoCropClick, False, tip, Loc.L("ed.tip.autocrop")),
                                  Btn(Loc.L("ed.crop.clear"), Sub() ClearCrop())))
-            AddRow(img, Nothing, Lbl(Loc.L("ed.preview.hint"), True))
+            AddRow(img, Nothing, Hint(Loc.L("ed.preview.hint")))
             stack.Controls.Add(Group(Loc.L("ed.g.image"), img))
 
             ' Ήχος
@@ -198,7 +198,7 @@ Namespace UI
             AddHandler HandleCreated, Sub()
                                           Try
                                               split.Panel2MinSize = 300
-                                              split.SplitterDistance = Math.Max(300, split.Width - 430)
+                                              split.SplitterDistance = Math.Max(300, split.Width - 500)
                                           Catch
                                           End Try
                                       End Sub
@@ -233,6 +233,12 @@ Namespace UI
             LoadPresets()
             UpdateRangeUi()
         End Sub
+
+        Private Shared Function Hint(text As String) As Label
+            Dim l = Lbl(text, True)
+            l.MaximumSize = New Size(420, 0)
+            Return l
+        End Function
 
         Private Sub LoadPresets()
             _loadingPresets = True

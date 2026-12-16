@@ -183,6 +183,23 @@ Namespace UI
             UpdateTotals()
         End Sub
 
+        ''' <summary>Δείγμα λίστας για τα στιγμιότυπα του CI (χωρίς αρχεία).</summary>
+        Friend Sub AddDemoJobs()
+            Dim demo = {("Διακοπές 2026.mp4", JobStatus.Done, 1.0, 754.0), ("Γάμος – βίντεο.mkv", JobStatus.Running, 0.45, 3605.0),
+                        ("clip_003.mov", JobStatus.Failed, 0.12, 42.0), ("Συναυλία.avi", JobStatus.Waiting, 0.0, 1820.0)}
+            For Each d In demo
+                Dim info As New MediaInfo With {.Path = "C:\Videos" & d.Item1, .Duration = d.Item4, .Width = 1920, .Height = 1080, .VideoCodec = "h264"}
+                info.Streams.Add(New StreamInfo With {.Kind = "video", .Codec = "h264"})
+                Dim job As New BatchJob With {.Path = info.Path, .Info = info, .Status = d.Item2, .Progress = d.Item3,
+                                              .OutputPath = If(d.Item2 = JobStatus.Waiting, "", "C:\Videos" & IO.Path.GetFileNameWithoutExtension(d.Item1) & "_fotogramma.mp4")}
+                job.Item = New ListViewItem({d.Item1, TimeUtil.ToDisplay(d.Item4, False), "1920×1080 h264", "", "", ""}) With {.Tag = job}
+                _jobs.Add(job)
+                lv.Items.Add(job.Item)
+                RefreshJob(job)
+            Next
+            UpdateButtons()
+        End Sub
+
         ''' <summary>Μετά από αλλαγή στις Ρυθμίσεις.</summary>
         Public Sub ApplySettings()
             numParallel.Value = Math.Max(1, Math.Min(4, AppState.Settings.ParallelJobs))

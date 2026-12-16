@@ -30,6 +30,7 @@ Namespace UI
                         f.Location = New Point(0, 0)
                         f.Size = New Size(1360, 860)
                         f.Show()
+                        f.AddDemoJobs()
                         Pump()
                         f.SelectTab(True) : Pump()
                         Save(f, Path.Combine(dir, "editor" & suffix & ".png"))
