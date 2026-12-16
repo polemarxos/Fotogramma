@@ -233,6 +233,10 @@ Namespace UI
                 ' Σιωπηλή ενημέρωση μόνο αν ο χρήστης έχει ήδη το ffmpeg της εφαρμογής.
                 lblFfmpeg.Text = Loc.L("ffmpeg.updating")
             End If
+            If Not FfmpegTools.CanWriteManagedDir() Then
+                If interactive Then AppState.ShowError(Me, Loc.L("ffmpeg.toolsreadonly", FfmpegTools.ManagedDir))
+                Return
+            End If
             Dim mb = (info.Size / 1048576.0).ToString("0")
             Using dlg As New ProgressDialog(Loc.L("ffmpeg.download.title"), Loc.L("ffmpeg.download.msg", info.Version, mb),
                                             Function(progress, ct) FfmpegTools.DownloadAsync(AppState.Http, info, progress, ct))

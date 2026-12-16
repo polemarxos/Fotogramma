@@ -106,6 +106,8 @@ Namespace Core
             {"ffmpeg.checkfail", ("Δεν ήταν δυνατός ο έλεγχος για νέο ffmpeg.", "Could not check for a new ffmpeg.")},
             {"ffmpeg.uptodate.q", ("Έχεις ήδη την τελευταία έκδοση του ffmpeg ({0})." & vbCrLf & vbCrLf & "Να την κατεβάσω ξανά (με τις τελευταίες διορθώσεις);",
                                    "You already have the latest ffmpeg ({0})." & vbCrLf & vbCrLf & "Download it again (with the latest fixes)?")},
+            {"ffmpeg.toolsreadonly", ("Δεν επιτρέπεται εγγραφή στον φάκελο εργαλείων:" & vbCrLf & "{0}" & vbCrLf & vbCrLf & "Εγκατάστησε την εφαρμογή με το Fotogramma-Setup ή βάλε τη φορητή έκδοση σε φάκελο με δικαίωμα εγγραφής.",
+                                       "Can't write to the tools folder:" & vbCrLf & "{0}" & vbCrLf & vbCrLf & "Install the app with Fotogramma-Setup, or put the portable version in a folder you can write to.")},
             {"ffmpeg.updating", ("Ενημέρωση ffmpeg…", "Updating ffmpeg…")},
             {"ffmpeg.download.title", ("Λήψη ffmpeg", "Downloading ffmpeg")},
             {"ffmpeg.download.msg", ("Λήψη ffmpeg {0} (περίπου {1} MB)…", "Downloading ffmpeg {0} (about {1} MB)…")},

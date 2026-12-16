@@ -1,5 +1,7 @@
-; Inno Setup – εγκατάσταση ανά χρήστη (χωρίς δικαιώματα διαχειριστή),
-; ώστε η αυτόματη ενημέρωση να τρέχει σιωπηλά χωρίς UAC.
+; Inno Setup. Στην αρχή ρωτά: εγκατάσταση μόνο για τον χρήστη (χωρίς διαχειριστή, στο
+; %LOCALAPPDATA%\Programs) ή για όλους τους χρήστες (με δικαιώματα διαχειριστή, στο Program Files).
+; Και από γραμμή εντολών: /ALLUSERS ή /CURRENTUSER. Οι ενημερώσεις κρατούν τον ίδιο τρόπο.
+; Σε εγκατάσταση για όλους, οι ενημερώσεις ζητούν επιβεβαίωση UAC.
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
@@ -15,10 +17,12 @@ AppVerName=Fotogramma {#AppVersion}
 AppPublisher=polemarxos
 AppPublisherURL=https://github.com/polemarxos/Fotogramma
 AppSupportURL=https://github.com/polemarxos/Fotogramma/issues
-DefaultDirName={localappdata}\Programs\Fotogramma
+DefaultDirName={autopf}\Fotogramma
 DefaultGroupName=Fotogramma
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog commandline
+UsePreviousPrivileges=yes
 OutputDir=..\dist
 OutputBaseFilename=Fotogramma-Setup-{#AppVersion}
 SetupIconFile=..\Fotogramma\Assets\app.ico
@@ -46,6 +50,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 ; Παλιά plugins του LibVLC που μπορεί να μην υπάρχουν πια στη νέα έκδοση
 Type: filesandordirs; Name: "{app}\libvlc"
+
+[Dirs]
+; Το ffmpeg κατεβαίνει στο tools δίπλα στο exe· στο Program Files πρέπει να μπορούν να γράψουν οι χρήστες.
+Name: "{app}\tools"; Permissions: users-modify
 
 [UninstallDelete]
 ; Τα εργαλεία (ffmpeg) που κατέβασε η εφαρμογή στον φάκελο tools

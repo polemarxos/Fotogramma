@@ -187,6 +187,19 @@ Namespace Core
             Return d.Name
         End Function
 
+        ''' <summary>Μπορεί η εφαρμογή να γράψει στον φάκελο tools; (π.χ. φορητή έκδοση μέσα στο Program Files)</summary>
+        Public Shared Function CanWriteManagedDir() As Boolean
+            Try
+                Directory.CreateDirectory(ManagedDir)
+                Dim probe = Path.Combine(ManagedDir, ".write_test")
+                File.WriteAllText(probe, "")
+                File.Delete(probe)
+                Return True
+            Catch
+                Return False
+            End Try
+        End Function
+
         ''' <summary>Κατεβάζει το zip και βάζει ffmpeg.exe/ffprobe.exe στο ManagedDir.</summary>
         Public Shared Async Function DownloadAsync(http As HttpClient, d As DownloadInfo, progress As Action(Of Double), ct As CancellationToken) As Task
             Directory.CreateDirectory(ManagedDir)

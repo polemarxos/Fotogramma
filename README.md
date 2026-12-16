@@ -11,7 +11,7 @@
 
 Από τα [Releases](https://github.com/polemarxos/Fotogramma/releases/latest):
 
-- `Fotogramma-Setup-x.y.z.exe`: εγκατάσταση (δεν χρειάζεται δικαιώματα διαχειριστή).
+- `Fotogramma-Setup-x.y.z.exe`: εγκατάσταση. Στην αρχή διαλέγεις **μόνο για εμένα** (χωρίς δικαιώματα διαχειριστή) ή **για όλους τους χρήστες** (με δικαιώματα διαχειριστή, στο Program Files). Χωρίς παράθυρο: `Fotogramma-Setup-x.y.z.exe /ALLUSERS` ή `/CURRENTUSER`.
 - `Fotogramma-win-x64-x.y.z.zip`: φορητή έκδοση.
 
 Δεν χρειάζεται να εγκαταστήσεις .NET. Το ffmpeg το κατεβάζει η ίδια η εφαρμογή στο πρώτο άνοιγμα, στον φάκελο `tools` δίπλα στο `Fotogramma.exe` (ή χρησιμοποιεί το δικό σου, από τις Ρυθμίσεις). Η εφαρμογή ενημερώνεται μόνη της.
