@@ -65,6 +65,7 @@ Namespace UI
         Private _cts As CancellationTokenSource
         Private _busy As Boolean
         Private _loadingPresets As Boolean
+        Private _rightScroll As Panel
 
         Public Event Finished As EventHandler(Of String)
         Private ReadOnly _presetsHandler As EventHandler
@@ -191,6 +192,7 @@ Namespace UI
 
             Dim rightScroll As New Panel With {.Dock = DockStyle.Fill, .AutoScroll = True}
             rightScroll.Controls.Add(stack)
+            _rightScroll = rightScroll
 
             Dim split As New SplitContainer With {.Dock = DockStyle.Fill, .FixedPanel = FixedPanel.Panel2, .SplitterWidth = 6}
             split.Panel1.Controls.Add(left)
@@ -232,6 +234,11 @@ Namespace UI
             AddHandler AppState.PresetsChanged, _presetsHandler
             LoadPresets()
             UpdateRangeUi()
+        End Sub
+
+        ''' <summary>Για τα στιγμιότυπα: κύλιση των εργαλείων στο τέλος.</summary>
+        Friend Sub ScrollToolsToEnd()
+            _rightScroll.AutoScrollPosition = New Point(0, _rightScroll.DisplayRectangle.Height)
         End Sub
 
         Private Shared Function Hint(text As String) As Label

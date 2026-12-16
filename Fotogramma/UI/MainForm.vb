@@ -151,6 +151,10 @@ Namespace UI
             ShowTab(editorTab)
         End Sub
 
+        Friend Sub ScrollEditorTools()
+            editor.ScrollToolsToEnd()
+        End Sub
+
         Friend Sub AddDemoJobs()
             batch.AddDemoJobs()
         End Sub

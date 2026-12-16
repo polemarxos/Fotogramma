@@ -586,7 +586,7 @@ Namespace UI
                 Select Case job.Status
                     Case JobStatus.Done : color = Theme.Success
                     Case JobStatus.Failed : color = Theme.Danger
-                    Case JobStatus.Running, JobStatus.Analyzing : color = Theme.Accent2
+                    Case JobStatus.Running, JobStatus.Analyzing : color = Theme.Highlight
                     Case JobStatus.Cancelled : color = Theme.Muted
                 End Select
             End If

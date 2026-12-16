@@ -13,6 +13,13 @@ Namespace UI
         Public ReadOnly Accent As Color = Color.FromArgb(255, 106, 61)
         Public ReadOnly Accent2 As Color = Color.FromArgb(255, 176, 32)
 
+        ''' <summary>Δευτερεύον χρώμα για τίτλους/«σε εξέλιξη», με αρκετή αντίθεση και στα δύο θέματα.</summary>
+        Public ReadOnly Property Highlight As Color
+            Get
+                Return If(Dark, Accent2, Color.FromArgb(180, 90, 0))
+            End Get
+        End Property
+
         Public ReadOnly Property Back As Color
             Get
                 Return If(Dark, Color.FromArgb(30, 31, 34), Color.FromArgb(243, 243, 245))
@@ -105,7 +112,7 @@ Namespace UI
                     c.BackColor = Surface : c.ForeColor = Fore
                     DarkScrollbars(c)
                 Case TypeOf c Is GroupBox
-                    c.BackColor = Back : c.ForeColor = Accent2
+                    c.BackColor = Back : c.ForeColor = Highlight
                     For Each child As Control In c.Controls
                         ApplyOne(child)
                     Next
@@ -114,7 +121,7 @@ Namespace UI
                     DirectCast(c, ButtonBase).FlatStyle = FlatStyle.Standard
                 Case TypeOf c Is LinkLabel
                     Dim l = DirectCast(c, LinkLabel)
-                    l.LinkColor = Accent2 : l.ActiveLinkColor = Accent
+                    l.LinkColor = Highlight : l.ActiveLinkColor = Accent
                 Case TypeOf c Is Label
                     If Not (TypeOf c.Tag Is String AndAlso CStr(c.Tag) = "keepcolor") Then c.ForeColor = If(TypeOf c.Tag Is String AndAlso CStr(c.Tag) = "muted", Muted, Fore)
                 Case TypeOf c Is ToolStrip

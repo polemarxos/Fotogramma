@@ -34,6 +34,8 @@ Namespace UI
                         Pump()
                         f.SelectTab(True) : Pump()
                         Save(f, Path.Combine(dir, "editor" & suffix & ".png"))
+                        f.ScrollEditorTools() : Pump()
+                        Save(f, Path.Combine(dir, "editor_tools" & suffix & ".png"))
                         f.SelectTab(False) : Pump()
                         Save(f, Path.Combine(dir, "batch" & suffix & ".png"))
                         f.Close()

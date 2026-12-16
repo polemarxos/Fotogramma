@@ -55,7 +55,7 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Screenshot run failed: $($p.ExitCode)" }
           $n = (Get-ChildItem dist/screenshots -Filter *.png).Count
           Write-Host "$n screenshots"
-          if ($n -lt 16) { throw "Expected 16 screenshots, got $n" }
+          if ($n -lt 20) { throw "Expected 20 screenshots, got $n" }
 
       - uses: actions/upload-artifact@v4
         with:
