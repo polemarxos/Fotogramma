@@ -47,6 +47,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; Παλιά plugins του LibVLC που μπορεί να μην υπάρχουν πια στη νέα έκδοση
 Type: filesandordirs; Name: "{app}\libvlc"
 
+[UninstallDelete]
+; Τα εργαλεία (ffmpeg) που κατέβασε η εφαρμογή στον φάκελο tools
+Type: filesandordirs; Name: "{app}\tools"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

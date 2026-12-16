@@ -190,6 +190,11 @@ Namespace UI
             numGifW.Value = Math.Max(120, Math.Min(1920, AppState.Settings.GifWidth))
             numGifFps.Value = Math.Max(5, Math.Min(30, AppState.Settings.GifFps))
 
+            ' Οι γραμμές των εργαλείων δεν αναδιπλώνονται (αλλιώς το GroupBox κρατά κενό ύψος).
+            For Each g As Control In stack.Controls
+                NoWrap(g)
+            Next
+
             Dim rightScroll As New Panel With {.Dock = DockStyle.Fill, .AutoScroll = True}
             rightScroll.Controls.Add(stack)
             _rightScroll = rightScroll
@@ -239,6 +244,14 @@ Namespace UI
         ''' <summary>Για τα στιγμιότυπα: κύλιση των εργαλείων στο τέλος.</summary>
         Friend Sub ScrollToolsToEnd()
             _rightScroll.AutoScrollPosition = New Point(0, _rightScroll.DisplayRectangle.Height)
+        End Sub
+
+        Private Shared Sub NoWrap(c As Control)
+            Dim f = TryCast(c, FlowLayoutPanel)
+            If f IsNot Nothing AndAlso f.FlowDirection = FlowDirection.LeftToRight Then f.WrapContents = False
+            For Each child As Control In c.Controls
+                NoWrap(child)
+            Next
         End Sub
 
         Private Shared Function Hint(text As String) As Label

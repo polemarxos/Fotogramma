@@ -14,9 +14,10 @@ Namespace Core
         Public Property FfprobePath As String = ""
         Private _encoders As HashSet(Of String)
 
+        ''' <summary>Όλα τα εργαλεία της εφαρμογής μπαίνουν στον φάκελο "tools" δίπλα στο Fotogramma.exe.</summary>
         Public Shared ReadOnly Property ManagedDir As String
             Get
-                Return Path.Combine(AppPaths.DataDir, "ffmpeg")
+                Return AppPaths.ToolsDir
             End Get
         End Property
 
@@ -26,7 +27,7 @@ Namespace Core
             End Get
         End Property
 
-        ''' <summary>Ψάχνει: φάκελο ρυθμίσεων → φάκελο της εφαρμογής → %LOCALAPPDATA%\Fotogramma\ffmpeg → PATH.</summary>
+        ''' <summary>Ψάχνει: φάκελο ρυθμίσεων → φάκελο tools της εφαρμογής → φάκελο της εφαρμογής → PATH.</summary>
         Public Function Locate(customDir As String) As Boolean
             Dim exeName = If(OperatingSystem.IsWindows(), "ffmpeg.exe", "ffmpeg")
             Dim probeName = If(OperatingSystem.IsWindows(), "ffprobe.exe", "ffprobe")
@@ -34,7 +35,6 @@ Namespace Core
             If Not String.IsNullOrWhiteSpace(customDir) Then candidates.Add(customDir)
             candidates.Add(ManagedDir)
             candidates.Add(AppContext.BaseDirectory)
-            candidates.Add(Path.Combine(AppContext.BaseDirectory, "ffmpeg"))
             Dim envPath = Environment.GetEnvironmentVariable("PATH")
             If envPath IsNot Nothing Then candidates.AddRange(envPath.Split(Path.PathSeparator))
             For Each d In candidates

@@ -81,10 +81,10 @@ Namespace UI
             If _duration > 0 Then
                 Dim outT = If(_out > 0, _out, _duration)
                 Dim x1 = XOf(_in), x2 = XOf(outT)
-                Using b As New SolidBrush(Color.FromArgb(110, Theme.Accent2))
+                Using b As New SolidBrush(Color.FromArgb(110, Theme.Highlight))
                     g.FillRectangle(b, x1, r.Top, Math.Max(1, x2 - x1), r.Height)
                 End Using
-                Using p As New Pen(Theme.Accent2, 2)
+                Using p As New Pen(Theme.Highlight, 2)
                     g.DrawLine(p, x1, r.Top - 4, x1, r.Bottom + 4)
                     g.DrawLine(p, x2, r.Top - 4, x2, r.Bottom + 4)
                 End Using

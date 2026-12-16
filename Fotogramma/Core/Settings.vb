@@ -16,6 +16,17 @@ Namespace Core
             End Get
         End Property
 
+        ''' <summary>Για τα tests μπορεί να αλλάξει.</summary>
+        Public Property OverrideToolsDir As String = ""
+
+        ''' <summary>Φάκελος εργαλείων (ffmpeg κ.λπ.): "tools" δίπλα στο εκτελέσιμο.</summary>
+        Public ReadOnly Property ToolsDir As String
+            Get
+                If OverrideToolsDir <> "" Then Return OverrideToolsDir
+                Return Path.Combine(AppContext.BaseDirectory, "tools")
+            End Get
+        End Property
+
         Public ReadOnly Property TempDir As String
             Get
                 Return Path.Combine(DataDir, "temp")
