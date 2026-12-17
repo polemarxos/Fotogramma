@@ -397,7 +397,7 @@ Namespace Core
             {"ed.preset.tempsuffix", ("(προσωρινό)", "(temporary)")},
             {"ed.preset.tempset", ("Το προσωρινό preset θα χρησιμοποιηθεί στις εξαγωγές μέχρι να κλείσει η εφαρμογή.", "The temporary preset is used for exports until the app closes.")},
             {"pe.dv", ("Κράτα το Dolby Vision", "Keep Dolby Vision")},
-            {"pe.dv.hint", ("μόνο H.265, με τον επεξεργαστή (x265)· το HDR κρατιέται πάντα", "H.265 only, on the CPU (x265); HDR is always kept")},
+            {"pe.dv.hint", ("(x265, CPU)", "(x265, CPU)")},
             {"pe.temp", ("Μόνο για αυτή την εξαγωγή", "This export only")},
             {"pe.temp.tip", ("Χρήση των ρυθμίσεων χωρίς αποθήκευση ως preset", "Use these settings without saving them as a preset")},
             {"pe.temp.name", ("Προσαρμοσμένο", "Custom")},
