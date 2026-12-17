@@ -423,6 +423,34 @@ Public Class MiscTests
     End Sub
 
     <Fact>
+    Public Sub ReleaseFromTagUrlWithoutApi()
+        Dim r = AppUpdater.FromTagUrl("https://github.com/polemarxos/Fotogramma/releases/tag/1.2.0")
+        Assert.Equal(New Version(1, 2, 0), r.Version)
+        Assert.Equal("https://github.com/polemarxos/Fotogramma/releases/download/1.2.0/Fotogramma-Setup-1.2.0.exe", r.SetupUrl)
+        Assert.Equal("https://github.com/polemarxos/Fotogramma/releases/download/1.2.0/SHA256SUMS.txt", r.SumsUrl)
+        Assert.Null(AppUpdater.FromTagUrl("https://github.com/polemarxos/Fotogramma/releases"))
+        Dim log = "# Changelog" & vbLf & vbLf & "## 1.2.0" & vbLf & vbLf & "- new" & vbLf & vbLf & "## 1.1.0" & vbLf & "- old"
+        Assert.Equal("- new", AppUpdater.ChangelogSection(log, "1.2.0"))
+        Assert.True(AppUpdater.IsRateLimit(New Net.Http.HttpRequestException("x", Nothing, Net.HttpStatusCode.Forbidden)))
+        Assert.False(AppUpdater.IsRateLimit(New Net.Http.HttpRequestException("x", Nothing, Net.HttpStatusCode.NotFound)))
+    End Sub
+
+    <Fact>
+    Public Sub PicksFfmpegBuildFromReleasePage()
+        Dim html = "<a href=""/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"">" &
+                   "<span>ffmpeg-n8.1-latest-win64-gpl-8.1.zip</span>" &
+                   "<a href=""/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-gpl-9.0.zip"">ffmpeg-n9.0-latest-win64-gpl-9.0.zip</a>" &
+                   "ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip ffmpeg-n9.0-latest-linux64-gpl-9.0.tar.xz"
+        Dim d = FfmpegTools.PickBuildFromHtml(html)
+        Assert.Equal("ffmpeg-n9.0-latest-win64-gpl-9.0.zip", d.Name)
+        Assert.Equal("9.0", d.Version)
+        Assert.Equal("https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-gpl-9.0.zip", d.Url)
+        Dim noHref = FfmpegTools.PickBuildFromHtml("ffmpeg-n8.1-latest-win64-gpl-8.1.zip")
+        Assert.Equal(FfmpegTools.BuildsDownloadBase & "ffmpeg-n8.1-latest-win64-gpl-8.1.zip", noHref.Url)
+        Assert.Null(FfmpegTools.PickBuildFromHtml("<html>nothing</html>"))
+    End Sub
+
+    <Fact>
     Public Sub PicksNewestStableFfmpegBuild()
         Dim json = "{""assets"":[" &
             "{""name"":""ffmpeg-master-latest-win64-gpl.zip"",""browser_download_url"":""m"",""size"":1}," &

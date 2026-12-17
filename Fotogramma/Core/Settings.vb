@@ -49,6 +49,9 @@ Namespace Core
         Public Property LastFolder As String = ""
         Public Property GifWidth As Integer = 480
         Public Property GifFps As Integer = 15
+        ''' <summary>Τελευταίος αυτόματος έλεγχος ενημερώσεων (UTC)· γίνεται το πολύ κάθε 12 ώρες.</summary>
+        Public Property LastAppCheckUtc As DateTime
+        Public Property LastFfmpegCheckUtc As DateTime
 
         Private Shared ReadOnly Options As New JsonSerializerOptions With {.WriteIndented = True}
 

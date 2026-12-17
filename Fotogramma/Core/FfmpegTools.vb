@@ -129,7 +129,12 @@ Namespace Core
 
         ' ---------------- Λήψη / ενημέρωση ----------------
 
-        Public Const BuildsApi As String = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest"
+        ''' <summary>
+        ''' Λίστα αρχείων του release "latest" ως σελίδα HTML του GitHub. Δεν χρησιμοποιούμε το API
+        ''' (όριο 60 κλήσεων/ώρα ανά σύνδεση χωρίς λογαριασμό).
+        ''' </summary>
+        Public Const BuildsPage As String = "https://github.com/BtbN/FFmpeg-Builds/releases/expanded_assets/latest"
+        Public Const BuildsDownloadBase As String = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
 
         Public Class DownloadInfo
             Public Property Url As String = ""
@@ -174,9 +179,40 @@ Namespace Core
             Return ""
         End Function
 
+        ''' <summary>Διαλέγει το νεότερο σταθερό build από τη σελίδα HTML των αρχείων του release.</summary>
+        Public Shared Function PickBuildFromHtml(html As String) As DownloadInfo
+            Dim best As DownloadInfo = Nothing
+            Dim bestVer As Version = Nothing
+            For Each m As Match In Regex.Matches(html, "ffmpeg-n(\d+)\.(\d+)(?:\.\d+)?-latest-win64-gpl-\d+\.\d+\.zip")
+                Dim v As New Version(CInt(m.Groups(1).Value), CInt(m.Groups(2).Value))
+                If bestVer IsNot Nothing AndAlso v <= bestVer Then Continue For
+                bestVer = v
+                Dim name = m.Value
+                ' Αν η σελίδα δίνει τον σύνδεσμο (π.χ. μετά από μετακίνηση του repo), τον προτιμάμε.
+                Dim href = Regex.Match(html, "href=""(/[^""]+/releases/download/[^""]+/" & Regex.Escape(name) & ")" & ChrW(34))
+                best = New DownloadInfo With {
+                    .Name = name, .Version = v.ToString(),
+                    .Url = If(href.Success, "https://github.com" & href.Groups(1).Value, BuildsDownloadBase & name)}
+            Next
+            Return best
+        End Function
+
         Public Shared Async Function GetLatestBuildAsync(http As HttpClient, ct As CancellationToken) As Task(Of DownloadInfo)
-            Dim json = Await http.GetStringAsync(BuildsApi, ct).ConfigureAwait(False)
-            Return PickBuild(json)
+            Dim html = Await http.GetStringAsync(BuildsPage, ct).ConfigureAwait(False)
+            Dim d = PickBuildFromHtml(html)
+            If d Is Nothing Then Return Nothing
+            ' Μέγεθος για το μήνυμα λήψης (μη απαραίτητο).
+            Try
+                Using req As New HttpRequestMessage(HttpMethod.Head, d.Url)
+                    Using resp = Await http.SendAsync(req, ct).ConfigureAwait(False)
+                        If resp.IsSuccessStatusCode Then d.Size = If(resp.Content.Headers.ContentLength, 0L)
+                    End Using
+                End Using
+            Catch ex As OperationCanceledException
+                Throw
+            Catch
+            End Try
+            Return d
         End Function
 
         ''' <summary>

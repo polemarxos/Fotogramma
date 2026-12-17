@@ -68,9 +68,63 @@ Namespace Core
             End Using
         End Function
 
+        ''' <summary>
+        ''' Βρίσκει το τελευταίο release χωρίς το GitHub API (όριο 60 κλήσεων/ώρα ανά σύνδεση):
+        ''' η σελίδα /releases/latest ανακατευθύνει στο /releases/tag/x.y.z και τα αρχεία έχουν σταθερά ονόματα.
+        ''' </summary>
         Public Async Function GetLatestAsync(http As HttpClient, ct As CancellationToken) As Task(Of ReleaseInfo)
-            Dim json = Await http.GetStringAsync(LatestApi, ct).ConfigureAwait(False)
-            Return ParseRelease(json)
+            Dim finalUrl As String
+            Using req As New HttpRequestMessage(HttpMethod.Head, "https://github.com/" & Repo & "/releases/latest")
+                Using resp = Await http.SendAsync(req, ct).ConfigureAwait(False)
+                    resp.EnsureSuccessStatusCode()
+                    finalUrl = resp.RequestMessage.RequestUri.ToString()
+                End Using
+            End Using
+            Dim r = FromTagUrl(finalUrl)
+            If r Is Nothing Then Throw New InvalidDataException("No release found")
+            Try
+                Dim changelog = Await http.GetStringAsync("https://raw.githubusercontent.com/" & Repo & "/" & r.Tag & "/CHANGELOG.md", ct).ConfigureAwait(False)
+                r.Notes = ChangelogSection(changelog, r.Tag)
+            Catch ex As OperationCanceledException
+                Throw
+            Catch
+            End Try
+            Return r
+        End Function
+
+        ''' <summary>Από ".../releases/tag/1.2.3" φτιάχνει τις διευθύνσεις των αρχείων του release.</summary>
+        Public Function FromTagUrl(url As String) As ReleaseInfo
+            Dim marker = "/releases/tag/"
+            Dim i = If(url, "").IndexOf(marker, StringComparison.OrdinalIgnoreCase)
+            If i < 0 Then Return Nothing
+            Dim tag = Uri.UnescapeDataString(url.Substring(i + marker.Length).Split({"?"c, "#"c, "/"c})(0))
+            Dim v = ParseVersion(tag)
+            If v Is Nothing Then Return Nothing
+            Dim baseUrl = "https://github.com/" & Repo & "/releases/download/" & Uri.EscapeDataString(tag) & "/"
+            Dim setup = "Fotogramma-Setup-" & v.ToString(3) & ".exe"
+            Return New ReleaseInfo With {.Tag = tag, .Version = v, .SetupName = setup, .SetupUrl = baseUrl & setup,
+                                         .SumsUrl = baseUrl & "SHA256SUMS.txt", .PageUrl = url}
+        End Function
+
+        ''' <summary>Η ενότητα "## x.y.z" του CHANGELOG.md.</summary>
+        Public Function ChangelogSection(changelog As String, version As String) As String
+            Dim sb As New Text.StringBuilder()
+            Dim inside = False
+            For Each line In changelog.Replace(vbCr, "").Split(ChrW(10))
+                If line.StartsWith("## ") Then
+                    If inside Then Exit For
+                    inside = line.Substring(3).Trim().Split(" "c)(0) = version
+                    Continue For
+                End If
+                If inside Then sb.AppendLine(line)
+            Next
+            Return sb.ToString().Trim()
+        End Function
+
+        ''' <summary>Το GitHub περιόρισε τις κλήσεις (403/429).</summary>
+        Public Function IsRateLimit(ex As Exception) As Boolean
+            Dim h = TryCast(ex, HttpRequestException)
+            Return h IsNot Nothing AndAlso h.StatusCode.HasValue AndAlso (CInt(h.StatusCode.Value) = 403 OrElse CInt(h.StatusCode.Value) = 429)
         End Function
 
         ''' <summary>Βρίσκει το hash ενός αρχείου μέσα σε SHA256SUMS.txt ("hash  όνομα").</summary>

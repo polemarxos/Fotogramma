@@ -167,7 +167,9 @@ Namespace UI
                 If AppState.Confirm(Me, Loc.L("ffmpeg.missing.q")) Then
                     Await UpdateFfmpegAsync(True)
                 End If
-            ElseIf AppState.Settings.AutoUpdateFfmpeg AndAlso AppState.Tools.IsManaged Then
+            ElseIf AppState.Settings.AutoUpdateFfmpeg AndAlso AppState.Tools.IsManaged AndAlso DueForCheck(AppState.Settings.LastFfmpegCheckUtc) Then
+                AppState.Settings.LastFfmpegCheckUtc = DateTime.UtcNow
+                AppState.Settings.Save()
                 Await UpdateFfmpegAsync(False)
             End If
             UpdateStatus()
@@ -182,8 +184,21 @@ Namespace UI
                 End If
             End If
             Await encTask
-            If AppState.Settings.CheckUpdatesOnStart Then Await CheckAppUpdateAsync(False)
+            If AppState.Settings.CheckUpdatesOnStart AndAlso DueForCheck(AppState.Settings.LastAppCheckUtc) Then
+                AppState.Settings.LastAppCheckUtc = DateTime.UtcNow
+                AppState.Settings.Save()
+                Await CheckAppUpdateAsync(False)
+            End If
         End Sub
+
+        ''' <summary>Αυτόματοι έλεγχοι το πολύ κάθε 12 ώρες (λιγότερες κλήσεις στο GitHub, λιγότερες εγγραφές).</summary>
+        Private Shared Function DueForCheck(lastUtc As DateTime) As Boolean
+            Return (DateTime.UtcNow - lastUtc).TotalHours >= 12 OrElse lastUtc > DateTime.UtcNow
+        End Function
+
+        Private Shared Function NetError(ex As Exception) As String
+            Return If(AppUpdater.IsRateLimit(ex), Loc.L("net.ratelimit"), ex.Message)
+        End Function
 
         Private Async Sub UpdateStatus()
             If AppState.Tools.IsAvailable Then
@@ -211,7 +226,7 @@ Namespace UI
             Try
                 info = Await FfmpegTools.GetLatestBuildAsync(AppState.Http, CancellationToken.None)
             Catch ex As Exception
-                If interactive Then AppState.ShowError(Me, Loc.L("ffmpeg.checkfail") & Environment.NewLine & ex.Message)
+                If interactive Then AppState.ShowError(Me, Loc.L("ffmpeg.checkfail") & Environment.NewLine & NetError(ex))
                 Return
             End Try
             If info Is Nothing Then
@@ -237,8 +252,8 @@ Namespace UI
                 If interactive Then AppState.ShowError(Me, Loc.L("ffmpeg.toolsreadonly", FfmpegTools.ManagedDir))
                 Return
             End If
-            Dim mb = (info.Size / 1048576.0).ToString("0")
-            Using dlg As New ProgressDialog(Loc.L("ffmpeg.download.title"), Loc.L("ffmpeg.download.msg", info.Version, mb),
+            Dim msg = If(info.Size > 0, Loc.L("ffmpeg.download.msg", info.Version, (info.Size / 1048576.0).ToString("0")), Loc.L("ffmpeg.download.msg2", info.Version))
+            Using dlg As New ProgressDialog(Loc.L("ffmpeg.download.title"), msg,
                                             Function(progress, ct) FfmpegTools.DownloadAsync(AppState.Http, info, progress, ct))
                 Dim r = dlg.ShowDialog(Me)
                 If r = DialogResult.Abort Then
@@ -268,7 +283,7 @@ Namespace UI
                     AppState.ShowInfo(Me, Loc.L("update.none", AppVersion()))
                 End If
             Catch ex As Exception
-                If interactive Then AppState.ShowError(Me, Loc.L("update.fail") & Environment.NewLine & ex.Message)
+                If interactive Then AppState.ShowError(Me, Loc.L("update.fail") & Environment.NewLine & NetError(ex))
             End Try
         End Function
 
