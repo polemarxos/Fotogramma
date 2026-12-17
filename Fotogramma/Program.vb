@@ -18,6 +18,7 @@ Module Program
         End Try
         AppState.Init()
         If args.Length >= 2 AndAlso args(0) = "--screenshots" Then
+            MainForm.ScreenshotMode = True
             Screenshots.Capture(args(1))
             Return
         End If
@@ -32,6 +33,10 @@ Module Program
             IO.File.AppendAllText(log, DateTime.Now.ToString("s") & "  " & ex.ToString() & Environment.NewLine & Environment.NewLine)
         Catch
         End Try
+        If UI.MainForm.ScreenshotMode Then
+            Console.Error.WriteLine(ex.ToString())
+            Environment.Exit(3)
+        End If
         MessageBox.Show(Core.Loc.L("err.unexpected") & Environment.NewLine & Environment.NewLine & ex.Message, "Fotogramma",
                         MessageBoxButtons.OK, MessageBoxIcon.Error)
     End Sub

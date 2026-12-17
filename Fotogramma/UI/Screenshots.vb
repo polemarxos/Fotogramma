@@ -25,6 +25,7 @@ Namespace UI
                     Theme.Dark = isDark
                     AppState.ReloadPresets()
                     Dim suffix = "_" & lang & If(isDark, "_dark", "_light")
+                    Shot(dir, "main" & suffix, Sub()
                     Using f As New MainForm(Array.Empty(Of String)())
                         f.StartPosition = FormStartPosition.Manual
                         f.Location = New Point(0, 0)
@@ -44,18 +45,23 @@ Namespace UI
                         Save(f, Path.Combine(dir, "batch" & suffix & ".png"))
                         f.Close()
                     End Using
+                    End Sub)
+                    Shot(dir, "preset" & suffix, Sub()
                     Using f As New PresetEditorForm(BuiltInPresets.QualityWithLowSize(), False)
                         f.StartPosition = FormStartPosition.Manual
                         f.Show() : Pump()
                         Save(f, Path.Combine(dir, "preset" & suffix & ".png"))
                         f.Close()
                     End Using
+                    End Sub)
+                    Shot(dir, "settings" & suffix, Sub()
                     Using f As New SettingsForm()
                         f.StartPosition = FormStartPosition.Manual
                         f.Show() : Pump()
                         Save(f, Path.Combine(dir, "settings" & suffix & ".png"))
                         f.Close()
                     End Using
+                    End Sub)
                 Next
             Next
             AppState.Settings = original
@@ -66,6 +72,14 @@ Namespace UI
                 Application.DoEvents()
                 Threading.Thread.Sleep(25)
             Next
+        End Sub
+
+        Private Sub Shot(dir As String, name As String, action As Action)
+            Try
+                action()
+            Catch ex As Exception
+                File.AppendAllText(Path.Combine(dir, "errors.txt"), name & ": " & ex.ToString() & Environment.NewLine & Environment.NewLine)
+            End Try
         End Sub
 
         Private Sub Save(f As Form, path As String)

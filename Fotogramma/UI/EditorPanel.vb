@@ -531,7 +531,7 @@ Namespace UI
         ' ================= Έργο =================
 
         Public Function ConfirmDiscard() As Boolean
-            If Not IsDirty Then Return True
+            If Not IsDirty OrElse MainForm.ScreenshotMode Then Return True
             Dim r = MessageBox.Show(FindForm(), Loc.L("ed.save.q"), "Fotogramma", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question)
             If r = DialogResult.Cancel Then Return False
             If r = DialogResult.Yes Then Return SaveProject(False)
@@ -1314,6 +1314,7 @@ Namespace UI
             timeline.Selection.Add(a(0))
             timeline.Playhead = 6.2
             _revision += 1
+            _savedRevision = _revision
             cover.Text = ""
             cover.Visible = True
             inspector.ShowFor(_project, timeline.Selection.ToList())

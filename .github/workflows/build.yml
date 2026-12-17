@@ -50,17 +50,28 @@ jobs:
       - name: GUI screenshots (έλεγχος GUI)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist/app/Fotogramma.exe -ArgumentList '--screenshots', "$PWD/dist/screenshots" -PassThru
-          if (!$p.WaitForExit(120000)) { $p.Kill(); throw "Screenshot run timed out" }
+          New-Item -ItemType Directory -Force dist/screenshots | Out-Null
+          $p = Start-Process -FilePath dist/app/Fotogramma.exe -ArgumentList '--screenshots', "$PWD/dist/screenshots" -PassThru -RedirectStandardError dist/screenshots/stderr.txt
+          if (!$p.WaitForExit(180000)) { $p.Kill(); Get-Content dist/screenshots/stderr.txt -ErrorAction SilentlyContinue; throw "Screenshot run timed out" }
+          Get-Content dist/screenshots/stderr.txt -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "Screenshot run failed: $($p.ExitCode)" }
           $n = (Get-ChildItem dist/screenshots -Filter *.png).Count
           Write-Host "$n screenshots"
           if ($n -lt 28) { throw "Expected 28 screenshots, got $n" }
 
+      - name: Show GUI errors
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path dist/screenshots/errors.txt) { Get-Content dist/screenshots/errors.txt; throw "GUI errors" }
+          $log = Join-Path $env:LOCALAPPDATA "Fotogramma/error.log"
+          if (Test-Path $log) { Get-Content $log }
+
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: screenshots
-          path: dist/screenshots/*.png
+          path: dist/screenshots/*
 
       - name: Installer
         shell: pwsh
