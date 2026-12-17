@@ -177,7 +177,8 @@ Namespace UI
                 IconBtn(Icons.ChevronRight, Loc.L("ed.tp.nextedit"), Sub() JumpEdit(1), tip),
                 IconBtn(Icons.Next, Loc.L("ed.tp.end"), Sub() SeekTo(_project.Duration), tip),
                 lblTime, lblTotal)
-            transport.WrapContents = False
+            ' Σε στενό παράθυρο ο χρόνος πάει στη δεύτερη γραμμή αντί να κόβεται.
+            transport.WrapContents = True
             transport.Padding = New Padding(4, 4, 4, 2)
             Dim previewArea As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 2}
             previewArea.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
