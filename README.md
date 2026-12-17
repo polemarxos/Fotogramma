@@ -4,8 +4,11 @@
 
 <p align="center">Απλός video editor και batch video converter για Windows, με ffmpeg.</p>
 
-<p align="center"><img src="docs/editor.png" width="800" alt="Επεξεργασία"></p>
-<p align="center"><img src="docs/batch.png" width="800" alt="Μαζική μετατροπή"></p>
+<p align="center"><img src="docs/screenshots/1-editor.png" width="820" alt="Επεξεργασία: γραμμή χρόνου με κανάλια βίντεο και ήχου"></p>
+<p align="center">
+  <img src="docs/screenshots/2-batch.png" width="520" alt="Μαζική μετατροπή">
+  <img src="docs/screenshots/3-preset.png" width="290" alt="Επεξεργασία preset">
+</p>
 
 ## Λήψη
 
