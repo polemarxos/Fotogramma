@@ -8,12 +8,20 @@ Namespace UI
     ''' <summary>Μικρές βοηθητικές για τη δημιουργία controls με κώδικα.</summary>
     Public Module UiKit
 
-        Public Function Btn(text As String, handler As EventHandler, Optional accent As Boolean = False, Optional tip As ToolTip = Nothing, Optional tipText As String = "") As Button
-            Dim b As New Button With {.Text = text, .AutoSize = True, .AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                                      .Padding = New Padding(8, 3, 8, 3), .Margin = New Padding(3), .MinimumSize = New Size(0, 30)}
+        Public Function Btn(text As String, handler As EventHandler, Optional accent As Boolean = False, Optional tip As ToolTip = Nothing, Optional tipText As String = "", Optional glyph As String = "") As Button
+            Dim b As New IconButton With {.Text = text, .AutoSize = True, .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                                          .Margin = New Padding(3), .Accent = accent, .Glyph = glyph}
             If accent Then b.Tag = "accent"
             If handler IsNot Nothing Then AddHandler b.Click, handler
             If tip IsNot Nothing AndAlso tipText <> "" Then tip.SetToolTip(b, tipText)
+            Return b
+        End Function
+
+        ''' <summary>Κουμπί μόνο με εικονίδιο (εργαλειοθήκες). Το tooltip δείχνει όνομα και συντόμευση.</summary>
+        Public Function IconBtn(glyph As String, tipText As String, handler As EventHandler, tip As ToolTip, Optional size As Single = 16) As IconButton
+            Dim b As New IconButton With {.Glyph = glyph, .IconOnly = True, .GlyphSize = size, .Margin = New Padding(1), .Size = New Size(34, 32), .AccessibleName = tipText}
+            If handler IsNot Nothing Then AddHandler b.Click, handler
+            If tip IsNot Nothing Then tip.SetToolTip(b, tipText)
             Return b
         End Function
 
@@ -41,12 +49,8 @@ Namespace UI
             Return f
         End Function
 
-        Public Function Group(title As String, content As Control) As GroupBox
-            Dim g As New GroupBox With {.Text = title, .AutoSize = True, .AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                                        .Padding = New Padding(8, 6, 8, 8), .Margin = New Padding(4, 4, 4, 8), .Dock = DockStyle.Top}
-            content.Dock = DockStyle.Fill
-            g.Controls.Add(content)
-            Return g
+        Public Function Group(title As String, content As Control) As SectionPanel
+            Return New SectionPanel(title, content) With {.Dock = DockStyle.Top}
         End Function
 
         ''' <summary>Πίνακας δύο στηλών (ετικέτα | control).</summary>

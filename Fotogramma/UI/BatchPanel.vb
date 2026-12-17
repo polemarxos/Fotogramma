@@ -190,14 +190,15 @@ Namespace UI
 
         Private _fitting As Boolean
 
-        Private Sub FitSettingsBox(box As GroupBox, grid As TableLayoutPanel)
+        Private Sub FitSettingsBox(box As Control, grid As TableLayoutPanel)
             If _fitting Then Return
             _fitting = True
             Try
                 Dim inner = box.ClientSize.Width - box.Padding.Horizontal
                 If inner > 50 Then
                     Dim h = grid.GetPreferredSize(New Size(inner, 0)).Height
-                    box.Height = h + box.Padding.Vertical + box.DisplayRectangle.Top - box.Padding.Top + 4
+                    Dim header = If(box.Controls.Count > 0, box.Controls(0).Height + 10, 0)
+                    box.Height = h + header + box.Padding.Vertical + 6
                 End If
             Finally
                 _fitting = False

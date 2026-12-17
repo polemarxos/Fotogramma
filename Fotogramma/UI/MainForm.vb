@@ -41,6 +41,7 @@ Namespace UI
             batch = New BatchPanel()
             AddHandler editor.Finished, Sub(s, msg) Notify(msg)
             AddHandler batch.Finished, Sub(s, msg) Notify(msg)
+            AddHandler editor.TitleChanged, Sub() UpdateTitle()
 
             BuildMenu()
 
@@ -151,8 +152,16 @@ Namespace UI
             ShowTab(editorTab)
         End Sub
 
-        Friend Sub ScrollEditorTools()
-            editor.ScrollToolsToEnd()
+        Friend Sub LoadEditorDemo()
+            editor.LoadDemo()
+        End Sub
+
+        Friend Sub SelectEditorDemo(kind As TrackKind)
+            editor.SelectForDemo(kind)
+        End Sub
+
+        Private Sub UpdateTitle()
+            Text = "Fotogramma " & AppVersion() & "  —  " & editor.DocumentTitle
         End Sub
 
         Friend Sub AddDemoJobs()
@@ -385,6 +394,10 @@ Namespace UI
                     e.Cancel = True
                     Return
                 End If
+            End If
+            If e.CloseReason = CloseReason.UserClosing AndAlso Not editor.ConfirmDiscard() Then
+                e.Cancel = True
+                Return
             End If
             batch.CancelAll()
             editor.CancelWork()

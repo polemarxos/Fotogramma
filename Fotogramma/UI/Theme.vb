@@ -80,6 +80,8 @@ Namespace UI
                 Case TypeOf c Is Form
                     c.BackColor = Back : c.ForeColor = Fore
                     DarkTitleBar(DirectCast(c, Form))
+                Case TypeOf c Is IconButton
+                    c.Invalidate()
                 Case TypeOf c Is Button
                     Dim b = DirectCast(c, Button)
                     b.FlatStyle = FlatStyle.Flat

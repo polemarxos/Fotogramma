@@ -66,26 +66,44 @@ Namespace Core
             {"menu.checkupdates", ("Έλεγχος για ενημερώσεις", "Check for updates")},
             {"menu.github", ("Σελίδα στο GitHub", "GitHub page")},
             {"menu.about", ("Σχετικά", "About")},
-            {"help.shortcuts", ("Στην Επεξεργασία:" & vbCrLf & vbCrLf &
+            {"help.shortcuts", ("Επεξεργασία:" & vbCrLf & vbCrLf &
                                 "Space – Αναπαραγωγή / παύση" & vbCrLf &
-                                "I – Ορισμός αρχής" & vbCrLf &
-                                "O – Ορισμός τέλους" & vbCrLf &
-                                "← / → – 1 δευτερόλεπτο πίσω / μπροστά" & vbCrLf &
-                                "Shift + ← / → – 10 δευτερόλεπτα" & vbCrLf &
-                                ". – Επόμενο καρέ" & vbCrLf & vbCrLf &
-                                "Στη Μαζική μετατροπή:" & vbCrLf & vbCrLf &
-                                "Delete – Αφαίρεση επιλεγμένων" & vbCrLf &
-                                "Διπλό κλικ – Λεπτομέρειες αρχείου",
-                                "In the Editor:" & vbCrLf & vbCrLf &
+                                "S – Κόψιμο στην κεφαλή" & vbCrLf &
+                                "Q / W – Κόψιμο αρχής [✂ / τέλους ✂]" & vbCrLf &
+                                "Delete / Shift+Delete – Διαγραφή / διαγραφή με κλείσιμο κενού" & vbCrLf &
+                                "Ctrl+L – Διαχωρισμός / σύνδεση ήχου και βίντεο" & vbCrLf &
+                                "Ctrl+T – Crossfade στο σημείο κοπής" & vbCrLf &
+                                "T – Νέο κείμενο" & vbCrLf &
+                                "I / O – Αρχή / τέλος εύρους εξαγωγής" & vbCrLf &
+                                "← / → – Καρέ πίσω / μπροστά (Shift: 1 δευτ.)" & vbCrLf &
+                                "↑ / ↓ – Προηγούμενο / επόμενο σημείο κοπής" & vbCrLf &
+                                "Home / End – Αρχή / τέλος" & vbCrLf &
+                                "+ / − / Z – Μεγέθυνση / σμίκρυνση / όλο το έργο" & vbCrLf &
+                                "N – Έλξη (snap) · Alt κατά το σύρσιμο: χωρίς έλξη" & vbCrLf &
+                                "Ctrl+Z / Ctrl+Y – Αναίρεση / επανάληψη" & vbCrLf &
+                                "Ctrl+S / Ctrl+O / Ctrl+N – Αποθήκευση / άνοιγμα / νέο έργο" & vbCrLf &
+                                "Ctrl+I – Εισαγωγή · Ctrl+R – Προεπισκόπηση · Ctrl+E – Εξαγωγή" & vbCrLf & vbCrLf &
+                                "Μαζική μετατροπή:" & vbCrLf & vbCrLf &
+                                "Delete – Αφαίρεση επιλεγμένων · Διπλό κλικ – Λεπτομέρειες",
+                                "Editor:" & vbCrLf & vbCrLf &
                                 "Space – Play / pause" & vbCrLf &
-                                "I – Set start" & vbCrLf &
-                                "O – Set end" & vbCrLf &
-                                "← / → – 1 second back / forward" & vbCrLf &
-                                "Shift + ← / → – 10 seconds" & vbCrLf &
-                                ". – Next frame" & vbCrLf & vbCrLf &
-                                "In Batch convert:" & vbCrLf & vbCrLf &
-                                "Delete – Remove selected" & vbCrLf &
-                                "Double-click – File details")},
+                                "S – Split at playhead" & vbCrLf &
+                                "Q / W – Trim start [✂ / end ✂]" & vbCrLf &
+                                "Delete / Shift+Delete – Delete / ripple delete" & vbCrLf &
+                                "Ctrl+L – Unlink / link audio and video" & vbCrLf &
+                                "Ctrl+T – Crossfade at the cut" & vbCrLf &
+                                "T – New text" & vbCrLf &
+                                "I / O – Export range start / end" & vbCrLf &
+                                "← / → – Frame back / forward (Shift: 1 sec)" & vbCrLf &
+                                "↑ / ↓ – Previous / next edit point" & vbCrLf &
+                                "Home / End – Start / end" & vbCrLf &
+                                "+ / − / Z – Zoom in / out / fit" & vbCrLf &
+                                "N – Snapping · hold Alt while dragging: no snap" & vbCrLf &
+                                "Ctrl+Z / Ctrl+Y – Undo / redo" & vbCrLf &
+                                "Ctrl+S / Ctrl+O / Ctrl+N – Save / open / new project" & vbCrLf &
+                                "Ctrl+I – Import · Ctrl+R – Render preview · Ctrl+E – Export" & vbCrLf & vbCrLf &
+                                "Batch convert:" & vbCrLf & vbCrLf &
+                                "Delete – Remove selected · Double-click – Details")},
             {"about.text", ("Fotogramma {0}" & vbCrLf & "Video editor και batch video converter." & vbCrLf & vbCrLf &
                             "Χρησιμοποιεί το ffmpeg (FFmpeg-Builds του BtbN) για επεξεργασία και το LibVLC (VideoLAN) για προεπισκόπηση." & vbCrLf & vbCrLf & "{1}",
                             "Fotogramma {0}" & vbCrLf & "Video editor and batch video converter." & vbCrLf & vbCrLf &
@@ -278,7 +296,7 @@ Namespace Core
             {"pe.chapters", ("Κεφάλαια", "Chapters")},
             {"pe.metadata", ("Metadata", "Metadata")},
             {"pe.web", ("Γρήγορη έναρξη στο web", "Web optimized")},
-            {"ed.drop", ("Σύρε εδώ ένα ή περισσότερα βίντεο" & vbCrLf & "ή πάτα «Προσθήκη…» δεξιά", "Drag one or more videos here" & vbCrLf & "or press ""Add…"" on the right")},
+            {"ed.drop", ("Σύρε εδώ βίντεο ή ήχο" & vbCrLf & "ή πάτα «Εισαγωγή» (Ctrl+I)", "Drag video or audio here" & vbCrLf & "or press ""Import"" (Ctrl+I)")},
             {"ed.nopreview", ("Η προεπισκόπηση δεν είναι διαθέσιμη (LibVLC). Η επεξεργασία δουλεύει κανονικά.", "Preview is not available (LibVLC). Editing still works.")},
             {"ed.tip.play", ("Αναπαραγωγή / παύση (Space)", "Play / pause (Space)")},
             {"ed.tip.start", ("Στην αρχή", "To the start")},
@@ -347,9 +365,104 @@ Namespace Core
             {"ed.makinggif", ("Δημιουργία GIF…", "Making GIF…")},
             {"ed.extracting", ("Εξαγωγή ήχου…", "Extracting audio…")},
             {"ed.saved", ("Αποθηκεύτηκε: {0}", "Saved: {0}")},
+            {"ed.untitled", ("Χωρίς τίτλο", "Untitled")},
+            {"ed.save.q", ("Το έργο έχει αλλαγές που δεν αποθηκεύτηκαν. Να αποθηκευτούν;", "The project has unsaved changes. Save them?")},
+            {"ed.bin", ("Αρχεία", "Media")},
+            {"ed.bin.hint", ("Σύρε αρχεία εδώ ή στη γραμμή χρόνου. Διπλό κλικ: προσθήκη στο τέλος.", "Drag files here or onto the timeline. Double-click: add at the end.")},
+            {"ed.tb.new", ("Νέο έργο (Ctrl+N)", "New project (Ctrl+N)")},
+            {"ed.tb.open", ("Άνοιγμα έργου (Ctrl+O)", "Open project (Ctrl+O)")},
+            {"ed.tb.save", ("Αποθήκευση έργου (Ctrl+S)", "Save project (Ctrl+S)")},
+            {"ed.tb.import", ("Εισαγωγή", "Import")},
+            {"ed.tb.import.tip", ("Προσθήκη βίντεο ή ήχου στη γραμμή χρόνου (Ctrl+I)", "Add video or audio to the timeline (Ctrl+I)")},
+            {"ed.tb.undo", ("Αναίρεση (Ctrl+Z)", "Undo (Ctrl+Z)")},
+            {"ed.tb.redo", ("Επανάληψη (Ctrl+Y)", "Redo (Ctrl+Y)")},
+            {"ed.tb.render", ("Προεπισκόπηση", "Render preview")},
+            {"ed.tb.render.tip", ("Γρήγορη απόδοση σε μικρή ανάλυση, για να δεις και να ακούσεις ακριβώς το τελικό αποτέλεσμα (Ctrl+R)", "Fast low-resolution render to see and hear exactly the final result (Ctrl+R)")},
+            {"ed.tb.export", ("Εξαγωγή", "Export")},
+            {"ed.tb.export.tip", ("Εξαγωγή βίντεο, ήχου, καρέ ή GIF (Ctrl+E για βίντεο)", "Export video, audio, frame or GIF (Ctrl+E for video)")},
+            {"ed.ex.video", ("Βίντεο…", "Video…")},
+            {"ed.ex.fast", ("Βίντεο χωρίς re-encode (γρήγορο)…", "Video without re-encode (fast)…")},
+            {"ed.ex.audio", ("Μόνο ήχος (MP3)…", "Audio only (MP3)…")},
+            {"ed.ex.frame", ("Τρέχον καρέ ως εικόνα (PNG)…", "Current frame as image (PNG)…")},
+            {"ed.ex.gif", ("GIF…", "GIF…")},
+            {"ed.tp.start", ("Στην αρχή (Home)", "To the start (Home)")},
+            {"ed.tp.end", ("Στο τέλος (End)", "To the end (End)")},
+            {"ed.tp.prevedit", ("Προηγούμενο σημείο κοπής (↑)", "Previous edit point (↑)")},
+            {"ed.tp.nextedit", ("Επόμενο σημείο κοπής (↓)", "Next edit point (↓)")},
+            {"ed.tp.prevframe", ("Προηγούμενο καρέ (←)", "Previous frame (←)")},
+            {"ed.tp.nextframe", ("Επόμενο καρέ (→)", "Next frame (→)")},
+            {"ed.pv.source", ("Προεπισκόπηση από την πηγή", "Previewing source")},
+            {"ed.pv.ready", ("Προεπισκόπηση έτοιμη", "Preview ready")},
+            {"ed.pv.outdated", ("Η προεπισκόπηση χρειάζεται ανανέωση", "Preview is out of date")},
+            {"ed.pv.tip", ("Χωρίς «Προεπισκόπηση» παίζει το αρχικό βίντεο κάτω από την κεφαλή: φαίνονται οι κοπές, όχι τα εφέ, ο επιπλέον ήχος και τα κείμενα. Με «Προεπισκόπηση» βλέπεις και ακούς ακριβώς το τελικό.", "Without ""Render preview"" the source video under the playhead plays: you see the cuts, but not effects, extra audio or titles. With ""Render preview"" you see and hear exactly the final result.")},
+            {"ed.pv.done", ("Η προεπισκόπηση είναι έτοιμη· πάτα Space για αναπαραγωγή.", "The preview is ready; press Space to play.")},
+            {"ed.rendering", ("Απόδοση προεπισκόπησης…", "Rendering preview…")},
+            {"ed.tl.split", ("Κόψιμο στην κεφαλή (S)", "Split at playhead (S)")},
+            {"ed.tl.trimstart", ("Κόψιμο αρχής ως την κεφαλή [✂ (Q)", "Trim start to playhead [✂ (Q)")},
+            {"ed.tl.trimend", ("Κόψιμο τέλους από την κεφαλή ✂] (W)", "Trim end to playhead ✂] (W)")},
+            {"ed.tl.delete", ("Διαγραφή (Delete)", "Delete (Delete)")},
+            {"ed.tl.ripple", ("Διαγραφή και κλείσιμο κενού (Shift+Delete)", "Ripple delete: remove and close the gap (Shift+Delete)")},
+            {"ed.tl.unlink", ("Διαχωρισμός ήχου από βίντεο (Ctrl+L)", "Unlink audio from video (Ctrl+L)")},
+            {"ed.tl.link", ("Σύνδεση ήχου με βίντεο (Ctrl+L)", "Link audio and video (Ctrl+L)")},
+            {"ed.tl.crossfade", ("Crossfade 1″ στο σημείο κοπής κοντά στην κεφαλή (Ctrl+T)", "1″ crossfade at the cut near the playhead (Ctrl+T)")},
+            {"ed.crossfade.none", ("Βάλε την κεφαλή πάνω σε σημείο όπου ένα κλιπ τελειώνει και το επόμενο αρχίζει.", "Put the playhead on a cut where one clip ends and the next one starts.")},
+            {"ed.tl.text", ("Προσθήκη κειμένου στην κεφαλή (T)", "Add text at playhead (T)")},
+            {"ed.text.default", ("Το κείμενό σου", "Your text")},
+            {"ed.tl.addvideo", ("Νέο κανάλι βίντεο (έως 3)", "New video track (up to 3)")},
+            {"ed.tl.addaudio", ("Νέο κανάλι ήχου (έως 3)", "New audio track (up to 3)")},
+            {"ed.tl.removetrack", ("Αφαίρεση καναλιού (μόνο αν είναι άδειο)", "Remove track (only if empty)")},
+            {"ed.tl.rangein", ("Αρχή εύρους εξαγωγής (I)", "Export range start (I)")},
+            {"ed.tl.rangeout", ("Τέλος εύρους εξαγωγής (O)", "Export range end (O)")},
+            {"ed.tl.snap", ("Έλξη σε άκρες και κεφαλή (N) · Alt κατά το σύρσιμο: χωρίς έλξη", "Snap to edges and playhead (N) · hold Alt while dragging: no snap")},
+            {"ed.tl.zoomout", ("Σμίκρυνση (−)", "Zoom out (−)")},
+            {"ed.tl.zoomin", ("Μεγέθυνση (+)", "Zoom in (+)")},
+            {"ed.tl.fit", ("Όλο το έργο στο πλάτος (Z)", "Fit project to width (Z)")},
+            {"err.missingfiles", ("Δεν βρέθηκαν αυτά τα αρχεία του έργου:", "These project files were not found:")},
+            {"err.openproject", ("Το έργο δεν άνοιξε.", "The project could not be opened.")},
+            {"err.saveproject", ("Το έργο δεν αποθηκεύτηκε.", "The project could not be saved.")},
+            {"filter.project", ("Έργο Fotogramma (*.fgproj)|*.fgproj", "Fotogramma project (*.fgproj)|*.fgproj")},
+            {"ins.project", ("Έργο", "Project")},
+            {"ins.project.sub", ("Διάρκεια {0} · {1} κλιπ", "Duration {0} · {1} clips")},
+            {"ins.format", ("Μορφή", "Format")},
+            {"ins.size", ("Ανάλυση", "Resolution")},
+            {"ins.fps", ("Καρέ/δευτ.", "Frame rate")},
+            {"ins.vertical", ("(κάθετο)", "(vertical)")},
+            {"ins.square", ("(τετράγωνο)", "(square)")},
+            {"ins.subs.browse", ("Επιλογή αρχείου υποτίτλων", "Choose subtitle file")},
+            {"ins.range", ("Εύρος εξαγωγής", "Export range")},
+            {"ins.range.none", ("Όλο το έργο", "Whole project")},
+            {"ins.range.clear", ("Καθαρισμός εύρους", "Clear range")},
+            {"ins.range.hint", ("Ορίζεται με I (αρχή) και O (τέλος) στη θέση της κεφαλής.", "Set with I (start) and O (end) at the playhead.")},
+            {"ins.tips", ("Συμβουλές", "Tips")},
+            {"ins.tips.text", ("Σύρε τις άκρες ενός κλιπ για να το κόψεις, ή το σώμα του για να το μετακινήσεις, ακόμα και σε άλλο κανάλι. Οι λευκές λαβές στις πάνω γωνίες κάνουν fade-in/fade-out. Το Ctrl+L χωρίζει τον ήχο από το βίντεο.", "Drag a clip's edges to trim it, or its body to move it, even to another track. The white handles on the top corners set fade-in/fade-out. Ctrl+L separates audio from video.")},
+            {"ins.multi", ("{0} κλιπ επιλεγμένα", "{0} clips selected")},
+            {"ins.multi.sub", ("Μετακινούνται μαζί. Ctrl+κλικ για προσθήκη/αφαίρεση από την επιλογή.", "They move together. Ctrl+click to add/remove from the selection.")},
+            {"ins.missing", ("Το αρχείο δεν βρέθηκε", "File not found")},
+            {"ins.timing.title", ("Χρόνος", "Timing")},
+            {"ins.timing", ("{0} – {1}  (διάρκεια {2})", "{0} – {1}  (length {2})")},
+            {"ins.fades", ("Fade", "Fades")},
+            {"ins.fadein", ("Fade-in", "Fade in")},
+            {"ins.fadeout", ("Fade-out", "Fade out")},
+            {"ins.linked.hint", ("Ο ήχος είναι συνδεδεμένος με το βίντεο. Για να τον μετακινήσεις ή να τον κόψεις χωριστά πάτα Ctrl+L.", "The audio is linked to the video. Press Ctrl+L to move or trim it separately.")},
+            {"ins.link", ("Σύνδεση", "Link")},
+            {"ins.audio.linked", ("Συνδεδεμένος με το βίντεό του. Ctrl+L για διαχωρισμό.", "Linked to its video. Ctrl+L to unlink.")},
+            {"ins.audio.unlinked", ("Ανεξάρτητος: κινείται και κόβεται μόνος του. Επίλεξε και ένα βίντεο και πάτα Ctrl+L για σύνδεση.", "Independent: moves and trims on its own. Select it with a video and press Ctrl+L to link.")},
+            {"ins.text", ("Κείμενο", "Text")},
+            {"ins.style", ("Εμφάνιση", "Style")},
+            {"ins.fontsize", ("Μέγεθος", "Size")},
+            {"ins.color", ("Χρώμα", "Colour")},
+            {"ins.position", ("Θέση", "Position")},
+            {"ins.pos.bottom", ("Κάτω", "Bottom")},
+            {"ins.pos.center", ("Κέντρο", "Center")},
+            {"ins.pos.top", ("Πάνω", "Top")},
+            {"ins.box", ("Σκούρο φόντο πίσω από το κείμενο", "Dark box behind the text")},
+            {"ins.duration", ("Διάρκεια", "Duration")},
             {"err.unexpected", ("Συνέβη απρόσμενο σφάλμα. Οι λεπτομέρειες γράφτηκαν στο error.log στον φάκελο δεδομένων.", "An unexpected error occurred. Details were written to error.log in the data folder.")},
             {"err.noffmpeg", ("Δεν βρέθηκε το ffmpeg. Κατέβασέ το από Εργαλεία → Λήψη / ενημέρωση ffmpeg.", "ffmpeg was not found. Download it from Tools → Download / update ffmpeg.")},
             {"err.ffmpeg", ("Το ffmpeg σταμάτησε με σφάλμα:", "ffmpeg stopped with an error:")},
+            {"err.emptytimeline", ("Η γραμμή χρόνου είναι άδεια. Πρόσθεσε πρώτα ένα βίντεο ή ήχο.", "The timeline is empty. Add a video or audio file first.")},
+            {"err.emptyrange", ("Το εύρος εξαγωγής είναι άδειο.", "The export range is empty.")},
+            {"err.copy.timeline", ("Τα presets «χωρίς re-encode» δεν κάνουν για εξαγωγή της γραμμής χρόνου· διάλεξε άλλο preset.", """No re-encode"" presets can't export the timeline; pick another preset.")},
             {"err.noclips", ("Πρόσθεσε πρώτα τουλάχιστον ένα βίντεο.", "Add at least one video first.")},
             {"err.cliplength", ("Ένα κλιπ έχει μηδενική διάρκεια· έλεγξε αρχή και τέλος.", "A clip has zero length; check its start and end.")},
             {"err.copy.edits", ("Το γρήγορο κόψιμο δουλεύει μόνο για ένα κλιπ με κόψιμο, σίγαση ή υπότιτλους ως track. Για τις υπόλοιπες αλλαγές βγάλε το τικ.",
