@@ -74,9 +74,18 @@ Namespace Core
 
                 If p.VideoCodec <> VideoCodecKind.Copy Then
                     Dim vf = VideoFilters(info, p, cropValue)
+                    ' HDR σε H.264 (SDR): tone mapping ώστε τα χρώματα να μη βγουν ξεθωριασμένα.
+                    If info.IsHdr AndAlso p.VideoCodec = VideoCodecKind.H264 Then vf.Add(ToneMapFilter(info))
                     If vf.Count > 0 Then a.AddRange({"-vf", String.Join(",", vf)})
                 End If
-                a.AddRange(Encoders.VideoArgs(p, hw, targetKbps))
+                Dim hx = Hdr(info, p, hw, r)
+                If hx.Cpu Then
+                    hw = HardwareKind.Cpu
+                    r.UsedHardware = hw
+                    r.Encoder = Encoders.EncoderName(p.VideoCodec, hw)
+                End If
+                a.AddRange(Encoders.VideoArgs(hx.Preset, hw, targetKbps))
+                a.AddRange(hx.Args)
                 If p.VideoCodec <> VideoCodecKind.Copy Then
                     a.AddRange({"-fps_mode", If(p.ConstantFrameRate OrElse p.Fps > 0, "cfr", "passthrough")})
                 End If
@@ -99,6 +108,53 @@ Namespace Core
             a.AddRange({"-max_muxing_queue_size", "4096"})
             a.Add(outputPath)
             Return r
+        End Function
+
+        ''' <summary>
+        ''' HDR: 10-bit και σωστά χρώματα (BT.2020, PQ ή HLG) ώστε το αποτέλεσμα να παίζει ως HDR.
+        ''' Dolby Vision: μόνο με τον x265 (-dolbyvision), αν το ζητά το preset· αλλιώς κρατιέται η βάση HDR.
+        ''' </summary>
+        Public Function Hdr(info As MediaInfo, p As Preset, hw As HardwareKind, r As BuildResult) As (Preset As Preset, Args As List(Of String), Cpu As Boolean)
+            Dim args As New List(Of String)
+            If info Is Nothing OrElse Not info.IsHdr OrElse p.VideoCodec = VideoCodecKind.Copy OrElse p.VideoCodec = VideoCodecKind.None Then Return (p, args, False)
+            If p.VideoCodec = VideoCodecKind.H264 Then
+                r.Notes.Add("note.hdr.sdr")
+                Return (p, args, False)
+            End If
+            Dim q = p.Clone()
+            q.Name = p.Name
+            q.TenBit = True
+            Dim keepDv = info.DolbyVisionProfile > 0 AndAlso p.KeepDolbyVision AndAlso p.VideoCodec = VideoCodecKind.H265
+            Dim useHw = If(keepDv, HardwareKind.Cpu, hw)
+            args.AddRange(ColorArgs(info))
+            If useHw = HardwareKind.Cpu AndAlso p.VideoCodec = VideoCodecKind.H265 Then
+                args.AddRange({"-x265-params", "log-level=error:repeat-headers=1" & If(info.ColorTransfer = "smpte2084", ":hdr10-opt=1", "")})
+            End If
+            If keepDv Then
+                args.AddRange({"-dolbyvision", "1", "-strict", "unofficial"})
+                r.Notes.Add("note.dv.kept")
+            ElseIf info.DolbyVisionProfile > 0 Then
+                r.Notes.Add("note.dv.base")
+            End If
+            Return (q, args, keepDv AndAlso hw <> HardwareKind.Cpu)
+        End Function
+
+        ''' <summary>Μετατροπή HDR (PQ/HLG, BT.2020) σε SDR BT.709 με tone mapping (zscale + tonemap).</summary>
+        Public Function ToneMapFilter(info As MediaInfo) As String
+            Dim c = ColorArgs(info)
+            Dim tin = c(3)
+            Dim pin = If(c(1) = "bt2020", "bt2020", "bt709")
+            Return "zscale=tin=" & tin & ":pin=" & pin & ":min=bt2020nc:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709," &
+                   "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+        End Function
+
+        ''' <summary>Χρωματικές ετικέτες HDR της πηγής (με λογικές τιμές αν λείπουν).</summary>
+        Public Function ColorArgs(info As MediaInfo) As List(Of String)
+            Dim prim = If(info.ColorPrimaries <> "" AndAlso info.ColorPrimaries <> "unknown", info.ColorPrimaries, "bt2020")
+            Dim trc = info.ColorTransfer
+            If trc = "" OrElse trc = "unknown" Then trc = If(info.DolbyVisionCompat = 4, "arib-std-b67", "smpte2084")
+            Dim space = If(info.ColorSpace <> "" AndAlso info.ColorSpace <> "unknown", info.ColorSpace, "bt2020nc")
+            Return New List(Of String) From {"-color_primaries", prim, "-color_trc", trc, "-colorspace", space}
         End Function
 
         Public Function AudioArgs(p As Preset, info As MediaInfo) As List(Of String)

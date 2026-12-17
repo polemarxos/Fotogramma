@@ -47,7 +47,7 @@ Namespace UI
                     End Using
                     End Sub)
                     Shot(dir, "preset" & suffix, Sub()
-                    Using f As New PresetEditorForm(BuiltInPresets.QualityWithLowSize(), False)
+                    Using f As New PresetEditorForm(BuiltInPresets.QualityWithLowSize(), False, True)
                         f.StartPosition = FormStartPosition.Manual
                         f.Show() : Pump()
                         Save(f, Path.Combine(dir, "preset" & suffix & ".png"))

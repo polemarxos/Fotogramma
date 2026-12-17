@@ -191,6 +191,11 @@ Namespace Core
             End Select
             If GetStr(e, "SubtitleBurnBehavior", "none") <> "none" AndAlso p.SubtitleTracks <> TrackSelection.None Then w.Add("warn.hb.burn")
 
+            ' Dolby Vision passthru: μόνο με x265 (CPU). Με NVENC κρατιέται το HDR χωρίς τα μεταδεδομένα Dolby Vision.
+            Dim dyn = GetStr(e, "VideoPasshtruHDRDynamicMetadata", GetStr(e, "VideoPassthruHDRDynamicMetadata", "")).ToLowerInvariant()
+            If (dyn.Contains("all") OrElse dyn.Contains("dovi") OrElse dyn.Contains("dolby")) AndAlso p.Hardware = HardwareKind.Cpu AndAlso p.VideoCodec = VideoCodecKind.H265 Then
+                p.KeepDolbyVision = True
+            End If
             p.KeepChapters = GetBool(e, "ChapterMarkers", True)
             p.KeepMetadata = GetBool(e, "MetadataPassthru", True)
 

@@ -476,7 +476,7 @@ Namespace UI
                 job.Info = Await AppState.Tools.ProbeAsync(job.Path, CancellationToken.None)
                 If job.Item.ListView Is Nothing Then Return
                 job.Item.SubItems(1).Text = TimeUtil.ToDisplay(job.Info.Duration, False)
-                job.Item.SubItems(2).Text = If(job.Info.HasVideo, job.Info.DisplayWidth.ToString() & "×" & job.Info.DisplayHeight.ToString() & " " & job.Info.VideoCodec, Loc.L("batch.audioonly") & " " & job.Info.AudioCodec)
+                job.Item.SubItems(2).Text = If(job.Info.HasVideo, job.Info.DisplayWidth.ToString() & "×" & job.Info.DisplayHeight.ToString() & " " & job.Info.VideoCodec & If(job.Info.IsHdr, " · " & job.Info.HdrLabel, ""), Loc.L("batch.audioonly") & " " & job.Info.AudioCodec)
                 UpdateTotals()
             Catch ex As Exception
                 If job.Status = JobStatus.Waiting Then
@@ -759,6 +759,17 @@ Namespace UI
                     cpu.Hardware = HardwareKind.Cpu
                     build = ConvertArgs.Build(job.Info, cpu, job.OutputPath, AppState.AvailableEncoders, crop)
                     job.Notes.Add("note.gpufailed")
+                    job.Progress = 0
+                    RefreshJob(job)
+                    result = Await RunFfmpegAsync(job, build.Args, ct)
+                End If
+                If Not result.Success AndAlso Not result.Cancelled AndAlso build.Notes.Contains("note.dv.kept") Then
+                    ' Το ffmpeg δεν δέχτηκε το Dolby Vision (π.χ. παλιά έκδοση): ξανά κρατώντας μόνο το HDR.
+                    Dim noDv = p.Clone()
+                    noDv.KeepDolbyVision = False
+                    build = ConvertArgs.Build(job.Info, noDv, job.OutputPath, AppState.AvailableEncoders, crop)
+                    job.Notes.Remove("note.dv.kept")
+                    job.Notes.Add("note.dv.failed")
                     job.Progress = 0
                     RefreshJob(job)
                     result = Await RunFfmpegAsync(job, build.Args, ct)

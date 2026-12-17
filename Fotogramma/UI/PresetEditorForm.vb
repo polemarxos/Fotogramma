@@ -10,7 +10,10 @@ Namespace UI
         Inherits Form
 
         Public ReadOnly Property Result As Preset
+        ''' <summary>True αν ο χρήστης διάλεξε «μόνο για αυτή την εξαγωγή» (δεν αποθηκεύεται).</summary>
+        Public ReadOnly Property IsTemporary As Boolean
         Private ReadOnly _original As String
+        Private ReadOnly chkDv As New CheckBox With {.AutoSize = True}
 
         Private ReadOnly txtName As New TextBox With {.Width = 300}
         Private ReadOnly cbContainer As ComboBox = Combo(120)
@@ -44,7 +47,7 @@ Namespace UI
         Private ReadOnly chkMeta As New CheckBox With {.AutoSize = True}
         Private ReadOnly chkWeb As New CheckBox With {.AutoSize = True}
 
-        Public Sub New(p As Preset, isNew As Boolean)
+        Public Sub New(p As Preset, isNew As Boolean, Optional allowTemporary As Boolean = False)
             Text = If(isNew, Loc.L("pe.title.new"), Loc.L("pe.title.edit"))
             Icon = AppIcon()
             StartPosition = FormStartPosition.CenterParent
@@ -102,12 +105,14 @@ Namespace UI
             chkChapters.Text = Loc.L("pe.chapters")
             chkMeta.Text = Loc.L("pe.metadata")
             chkWeb.Text = Loc.L("pe.web")
+            chkDv.Text = Loc.L("pe.dv")
 
             Dim grid = UiKit.Grid()
             AddRow(grid, Loc.L("pe.name"), txtName)
             AddRow(grid, Loc.L("pe.container"), cbContainer)
             AddRow(grid, Loc.L("pe.video"), Flow(cbVideo, chkTenBit))
             AddRow(grid, Loc.L("pe.hw"), cbHw)
+            AddRow(grid, "HDR", Flow(chkDv, Lbl(Loc.L("pe.dv.hint"), True)))
             AddRow(grid, Loc.L("pe.mode"), Flow(rbQuality, numQuality, Lbl(Loc.L("pe.quality.hint"), True)))
             AddRow(grid, "", Flow(rbBitrate, numBitrate, Lbl("kbps", True)))
             AddRow(grid, "", Flow(rbSize, numSize, Lbl("MB", True)))
@@ -130,6 +135,12 @@ Namespace UI
             Dim cancel = Btn(Loc.L("common.cancel"), Sub() DialogResult = DialogResult.Cancel)
             Dim bottom As New FlowLayoutPanel With {.Dock = DockStyle.Bottom, .FlowDirection = FlowDirection.RightToLeft, .AutoSize = True, .Padding = New Padding(8)}
             bottom.Controls.AddRange({cancel, ok})
+            If allowTemporary Then
+                Dim temp = Btn(Loc.L("pe.temp"), Sub() OnSave(Nothing, EventArgs.Empty, True), False)
+                Dim tt As New ToolTip
+                tt.SetToolTip(temp, Loc.L("pe.temp.tip"))
+                bottom.Controls.Add(temp)
+            End If
             Controls.Add(scroll)
             Controls.Add(bottom)
             AcceptButton = ok : CancelButton = cancel
@@ -182,6 +193,7 @@ Namespace UI
             chkChapters.Checked = p.KeepChapters
             chkMeta.Checked = p.KeepMetadata
             chkWeb.Checked = p.WebOptimized
+            chkDv.Checked = p.KeepDolbyVision
             _maxWidthFromPreset = p.MaxWidth
             _maxHeightFromPreset = p.MaxHeight
         End Sub
@@ -204,6 +216,7 @@ Namespace UI
             numBitrate.Enabled = encode AndAlso rbBitrate.Checked
             numSize.Enabled = encode AndAlso rbSize.Checked
             cbSubs.Enabled = v <> VideoCodecKind.None
+            chkDv.Enabled = v = VideoCodecKind.H265
             Dim a = SelectedValue(cbAudio, AudioCodecKind.AAC)
             Dim audioEncode = a <> AudioCodecKind.Copy AndAlso a <> AudioCodecKind.None
             numAudioBr.Enabled = audioEncode AndAlso a <> AudioCodecKind.FLAC
@@ -213,7 +226,12 @@ Namespace UI
         End Sub
 
         Private Sub OnSave(sender As Object, e As EventArgs)
+            OnSave(sender, e, False)
+        End Sub
+
+        Private Sub OnSave(sender As Object, e As EventArgs, temporary As Boolean)
             Dim name = txtName.Text.Trim()
+            If temporary AndAlso name = "" Then name = Loc.L("pe.temp.name")
             Dim p As New Preset With {
                 .Name = name,
                 .Container = CStr(cbContainer.SelectedItem),
@@ -235,7 +253,8 @@ Namespace UI
                 .AudioCopyIfSame = chkCopySame.Checked,
                 .AudioTracks = SelectedValue(cbAudioTracks, TrackSelection.First),
                 .SubtitleTracks = SelectedValue(cbSubs, TrackSelection.None),
-                .KeepChapters = chkChapters.Checked, .KeepMetadata = chkMeta.Checked, .WebOptimized = chkWeb.Checked
+                .KeepChapters = chkChapters.Checked, .KeepMetadata = chkMeta.Checked, .WebOptimized = chkWeb.Checked,
+                .KeepDolbyVision = chkDv.Checked AndAlso SelectedValue(cbVideo, VideoCodecKind.H264) = VideoCodecKind.H265
             }
             Dim h = SelectedValue(cbRes, 0)
             If h > 0 Then
@@ -246,12 +265,13 @@ Namespace UI
             Dim errs = p.Validate()
             Dim clash = AppState.Presets.Any(Function(x) String.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase) AndAlso
                                                  (x.BuiltIn OrElse Not String.Equals(x.Name, _original, StringComparison.OrdinalIgnoreCase)))
-            If clash Then errs.Insert(0, "err.preset.exists")
+            If clash AndAlso Not temporary Then errs.Insert(0, "err.preset.exists")
             If errs.Count > 0 Then
                 AppState.ShowError(Me, String.Join(Environment.NewLine, errs.Select(Function(k) "• " & Loc.L(k))))
                 Return
             End If
             _Result = p
+            _IsTemporary = temporary
             DialogResult = DialogResult.OK
         End Sub
     End Class

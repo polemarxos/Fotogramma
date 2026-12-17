@@ -16,6 +16,15 @@ Namespace Core
         Public Property FontFile As String = ""
         ''' <summary>Φάκελος για προσωρινά αρχεία (κείμενα των τίτλων).</summary>
         Public Property TempDir As String = ""
+        ''' <summary>Αποκωδικοποίηση με την κάρτα γραφικών (για την ταχύτητα της προεπισκόπησης).</summary>
+        Public Property HwDecode As Boolean
+        ''' <summary>Ζωντανή προεπισκόπηση: MPEG-TS στην έξοδο (stdout), από τη θέση LiveFrom ως το τέλος.</summary>
+        Public Property LiveStream As Boolean
+        Public Property LiveFrom As Double
+        ''' <summary>Μέγιστη διάσταση της προεπισκόπησης (pixels).</summary>
+        Public Property PreviewSize As Integer = 640
+        ''' <summary>Καρέ ως JPEG στην έξοδο (stdout) αντί για αρχείο PNG.</summary>
+        Public Property FrameToStdout As Boolean
     End Class
 
     ''' <summary>Μετατρέπει όλη τη γραμμή χρόνου σε μία εντολή ffmpeg (filter_complex).</summary>
@@ -91,6 +100,8 @@ Namespace Core
             If opt.FrameAt >= 0 Then
                 rs = Math.Min(opt.FrameAt, Math.Max(0, total - 0.01))
                 re = Math.Min(total, rs + 2 / Math.Max(1, p.Fps))
+            ElseIf opt.LiveStream Then
+                rs = Math.Max(0, Math.Min(opt.LiveFrom, total - 0.05))
             ElseIf opt.UseRange AndAlso p.HasRange Then
                 rs = Math.Max(0, p.RangeIn) : re = Math.Min(total, p.RangeOut)
             End If
@@ -100,7 +111,7 @@ Namespace Core
             Dim fps = If(p.Fps > 0, p.Fps, 30)
             Dim scaleText = H / 1080.0
             If opt.Preview Then
-                Dim k = Math.Min(1.0, 640.0 / Math.Max(W, H))
+                Dim k = Math.Min(1.0, Math.Max(160, opt.PreviewSize) / CDbl(Math.Max(W, H)))
                 W = CInt(Math.Round(W * k / 2) * 2) : H = CInt(Math.Round(H * k / 2) * 2)
                 fps = Math.Min(fps, 30)
                 scaleText = H / 1080.0
@@ -111,26 +122,67 @@ Namespace Core
 
             Dim r As New BuildResult
             Dim a = r.Args
-            a.AddRange(ConvertArgs.CommonPrefix())
+            If opt.LiveStream OrElse (opt.FrameAt >= 0 AndAlso opt.FrameToStdout) Then
+                ' Η έξοδος (stdout) είναι η εικόνα/ροή, άρα χωρίς -progress pipe:1
+                a.AddRange({"-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-nostats"})
+            Else
+                a.AddRange(ConvertArgs.CommonPrefix())
+            End If
             Dim fc As New List(Of String)
             Dim inputIndex = 0
             Dim inRange = Function(c As TimelineClip) c.End > rs + 0.0005 AndAlso c.Start < re - 0.0005
 
-            Dim addInput = Function(c As TimelineClip) As Integer
-                               a.AddRange({"-ss", F(c.SourceIn), "-t", F(c.SourceOut - c.SourceIn), "-i", c.SourcePath})
+            ' HDR: αν υπάρχει βίντεο HDR και η έξοδος μπορεί (H.265/AV1/VP9, όχι προεπισκόπηση), όλη η επεξεργασία γίνεται σε 10-bit.
+            Dim hdrClip = p.TracksOf(TrackKind.Video).Where(Function(x) Not x.Hidden).SelectMany(Function(x) x.Clips).
+                          FirstOrDefault(Function(c) c.Info IsNot Nothing AndAlso c.Info.IsHdr AndAlso c.End > rs AndAlso c.Start < re)
+            Dim hdrOut = hdrClip IsNot Nothing AndAlso Not opt.Preview AndAlso Not frameMode AndAlso Not preset.IsAudioOnly AndAlso
+                         preset.VideoCodec <> VideoCodecKind.H264 AndAlso preset.VideoCodec <> VideoCodecKind.Copy
+            Dim alphaFmt = If(hdrOut, "yuva420p10le", "yuva420p")
+            ' Όλα αποδίδονται με αρχή το rs (0 = rs), και κάθε κλιπ που αρχίζει πριν από το rs διαβάζεται από τη θέση που χρειάζεται.
+            ' Έτσι ένα καρέ ή η ζωντανή προεπισκόπηση στο 10ο λεπτό δεν αποκωδικοποιεί τα προηγούμενα 10 λεπτά.
+            Dim skipFor = Function(c As TimelineClip) As Double
+                              Dim raw = rs - c.Start
+                              If raw <= 0 Then Return 0
+                              Dim sk = raw
+                              If c.FadeOut > 0.001 Then sk = Math.Min(sk, Math.Max(0, c.Duration - c.FadeOut))
+                              If c.FadeIn > 0.001 AndAlso sk < c.FadeIn Then sk = 0
+                              Return sk
+                          End Function
+            Dim addInput = Function(c As TimelineClip, skip As Double) As Integer
+                               If opt.HwDecode AndAlso c.Kind = TrackKind.Video Then a.AddRange({"-hwaccel", "auto"})
+                               Dim srcSkip = skip * c.Speed
+                               a.AddRange({"-ss", F(c.SourceIn + srcSkip), "-t", F(Math.Max(0.01, c.SourceOut - c.SourceIn - srcSkip)), "-i", c.SourcePath})
                                inputIndex += 1
                                Return inputIndex - 1
                            End Function
+            ' Τοποθέτηση ενός κλιπ στη γραμμή (σχετικά με το rs): κόβει ό,τι πέφτει πριν από το rs.
+            Dim place = Function(c As TimelineClip, skip As Double, audio As Boolean) As List(Of String)
+                            Dim res As New List(Of String)
+                            Dim startAt = c.Start + skip - rs
+                            If startAt < -0.0005 Then
+                                res.Add(If(audio, "atrim=start=", "trim=start=") & F(-startAt))
+                                res.Add(If(audio, "asetpts=PTS-STARTPTS", "setpts=PTS-STARTPTS"))
+                                startAt = 0
+                            End If
+                            If audio Then
+                                Dim ms = CLng(Math.Round(startAt * 1000))
+                                If ms > 0 Then res.Add("adelay=delays=" & ms.ToString(CultureInfo.InvariantCulture) & ":all=1")
+                            Else
+                                res.Add("setpts=PTS+" & F(startAt) & "/TB")
+                            End If
+                            Return res
+                        End Function
 
             ' ---------------- Βίντεο ----------------
             Dim vOut = ""
             If wantVideo Then
-                fc.Add(String.Format(CultureInfo.InvariantCulture, "color=c=black:s={0}x{1}:r={2}:d={3},format=yuva420p[b0]", W, H, F(fps), F(re + 0.1)))
+                fc.Add(String.Format(CultureInfo.InvariantCulture, "color=c=black:s={0}x{1}:r={2}:d={3},format={4}[b0]", W, H, F(fps), F(re - rs + 0.1), alphaFmt))
                 Dim cur = "[b0]"
                 Dim n = 0
                 For Each t In p.TracksOf(TrackKind.Video).Where(Function(x) Not x.Hidden)
                     For Each c In t.Clips.Where(inRange).OrderBy(Function(x) x.Start)
-                        Dim k = addInput(c)
+                        Dim skip = skipFor(c)
+                        Dim k = addInput(c, skip)
                         Dim chain As New List(Of String)
                         If c.Crop.IsSet Then chain.Add(c.Crop.ToFilter())
                         Select Case ((c.Rotate Mod 360) + 360) Mod 360
@@ -145,11 +197,13 @@ Namespace Core
                         chain.Add("fps=" & F(fps))
                         chain.Add(String.Format(CultureInfo.InvariantCulture, "scale={0}:{1}:force_original_aspect_ratio=decrease", W, H))
                         chain.Add("setsar=1")
-                        chain.Add("format=yuva420p")
+                        ' Κλιπ HDR σε έξοδο SDR (προεπισκόπηση, H.264, εικόνα): tone mapping για σωστά χρώματα.
+                        If c.Info IsNot Nothing AndAlso c.Info.IsHdr AndAlso Not hdrOut Then chain.Add(ConvertArgs.ToneMapFilter(c.Info))
+                        chain.Add("format=" & alphaFmt)
                         chain.Add(String.Format(CultureInfo.InvariantCulture, "pad={0}:{1}:(ow-iw)/2:(oh-ih)/2:color=black@0", W, H))
-                        If c.FadeIn > 0.001 Then chain.Add("fade=t=in:st=0:d=" & F(c.FadeIn) & ":alpha=1")
-                        If c.FadeOut > 0.001 Then chain.Add("fade=t=out:st=" & F(Math.Max(0, c.Duration - c.FadeOut)) & ":d=" & F(c.FadeOut) & ":alpha=1")
-                        chain.Add("setpts=PTS+" & F(c.Start) & "/TB")
+                        If c.FadeIn > 0.001 AndAlso skip <= 0 Then chain.Add("fade=t=in:st=0:d=" & F(c.FadeIn) & ":alpha=1")
+                        If c.FadeOut > 0.001 Then chain.Add("fade=t=out:st=" & F(Math.Max(0, c.Duration - c.FadeOut - skip)) & ":d=" & F(c.FadeOut) & ":alpha=1")
+                        chain.AddRange(place(c, skip, False))
                         Dim src = "[" & k.ToString(CultureInfo.InvariantCulture) & ":" & If(c.StreamIndex >= 0, c.StreamIndex.ToString(CultureInfo.InvariantCulture), "v:0") & "]"
                         Dim lbl = "[c" & n.ToString(CultureInfo.InvariantCulture) & "]"
                         fc.Add(src & String.Join(",", chain) & lbl)
@@ -170,18 +224,23 @@ Namespace Core
                         Directory.CreateDirectory(dir)
                         Dim tf = Path.Combine(dir, "text_" & c.Id & ".txt")
                         File.WriteAllText(tf, c.Text.Replace(vbCrLf, vbLf), New UTF8Encoding(False))
-                        post.Add(DrawText(c, font, tf, scaleText))
+                        post.Add(DrawText(c, font, tf, scaleText, rs))
                     Next
                 End If
-                If p.SubtitlePath <> "" AndAlso p.BurnSubtitles Then post.Add("subtitles=filename=" & FilterPath(p.SubtitlePath))
-                post.Add("format=yuv420p")
+                If p.SubtitlePath <> "" AndAlso p.BurnSubtitles Then
+                    ' Οι υπότιτλοι έχουν τους χρόνους της γραμμής: προσωρινή μετατόπιση κατά rs.
+                    If rs > 0 Then post.Add("setpts=PTS+" & F(rs) & "/TB")
+                    post.Add("subtitles=filename=" & FilterPath(p.SubtitlePath))
+                    If rs > 0 Then post.Add("setpts=PTS-" & F(rs) & "/TB")
+                End If
+                post.Add(If(hdrOut, "format=yuv420p10le", "format=yuv420p"))
                 If Not opt.Preview AndAlso Not frameMode Then
                     Dim q = preset.Clone()
                     q.Deinterlace = DeinterlaceMode.Off
                     q.Fps = 0
                     post.AddRange(ConvertArgs.VideoFilters(New MediaInfo With {.Width = W, .Height = H}, q, ""))
                 End If
-                post.Add("trim=start=" & F(rs) & ":end=" & F(re))
+                post.Add("trim=start=0:end=" & F(re - rs))
                 post.Add("setpts=PTS-STARTPTS")
                 fc.Add(cur & String.Join(",", post) & "[vout]")
                 vOut = "[vout]"
@@ -192,19 +251,19 @@ Namespace Core
             If wantAudio Then
                 Dim tracks = p.TracksOf(TrackKind.Audio).Where(Function(x) Not x.Muted).ToList()
                 Dim clips = tracks.SelectMany(Function(t) t.Clips.Where(inRange)).OrderBy(Function(x) x.Start).ToList()
-                fc.Add("anullsrc=r=48000:cl=stereo,atrim=0:" & F(re + 0.1) & "[s0]")
+                fc.Add("anullsrc=r=48000:cl=stereo,atrim=0:" & F(re - rs + 0.1) & "[s0]")
                 Dim mixIn As New StringBuilder("[s0]")
                 Dim n = 0
                 For Each c In clips
-                    Dim k = addInput(c)
+                    Dim skip = skipFor(c)
+                    Dim k = addInput(c, skip)
                     Dim chain As New List(Of String) From {"asetpts=PTS-STARTPTS"}
                     chain.AddRange(EditPlan.AtempoChain(c.Speed))
                     If Math.Abs(c.Volume - 1) > 0.001 Then chain.Add("volume=" & F(c.Volume))
                     chain.Add("aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo")
-                    If c.FadeIn > 0.001 Then chain.Add("afade=t=in:st=0:d=" & F(c.FadeIn))
-                    If c.FadeOut > 0.001 Then chain.Add("afade=t=out:st=" & F(Math.Max(0, c.Duration - c.FadeOut)) & ":d=" & F(c.FadeOut))
-                    Dim ms = CLng(Math.Round(c.Start * 1000))
-                    If ms > 0 Then chain.Add("adelay=delays=" & ms.ToString(CultureInfo.InvariantCulture) & ":all=1")
+                    If c.FadeIn > 0.001 AndAlso skip <= 0 Then chain.Add("afade=t=in:st=0:d=" & F(c.FadeIn))
+                    If c.FadeOut > 0.001 Then chain.Add("afade=t=out:st=" & F(Math.Max(0, c.Duration - c.FadeOut - skip)) & ":d=" & F(c.FadeOut))
+                    chain.AddRange(place(c, skip, True))
                     Dim src = "[" & k.ToString(CultureInfo.InvariantCulture) & ":" & If(c.StreamIndex >= 0, c.StreamIndex.ToString(CultureInfo.InvariantCulture), "a:0") & "]"
                     Dim lbl = "[a" & n.ToString(CultureInfo.InvariantCulture) & "]"
                     fc.Add(src & String.Join(",", chain) & lbl)
@@ -212,7 +271,7 @@ Namespace Core
                     n += 1
                 Next
                 fc.Add(mixIn.ToString() & "amix=inputs=" & (n + 1).ToString(CultureInfo.InvariantCulture) & ":duration=first:dropout_transition=0:normalize=0," &
-                       "atrim=start=" & F(rs) & ":end=" & F(re) & ",asetpts=PTS-STARTPTS[aout]")
+                       "atrim=start=0:end=" & F(re - rs) & ",asetpts=PTS-STARTPTS[aout]")
                 aOut = "[aout]"
             End If
 
@@ -230,7 +289,17 @@ Namespace Core
             If subInput >= 0 Then a.AddRange({"-map", subInput.ToString(CultureInfo.InvariantCulture) & ":s:0"})
 
             If frameMode Then
-                a.AddRange({"-frames:v", "1", "-update", "1", outputPath})
+                If opt.FrameToStdout Then
+                    a.AddRange({"-frames:v", "1", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "-"})
+                Else
+                    a.AddRange({"-frames:v", "1", "-update", "1", outputPath})
+                End If
+                Return r
+            End If
+            If opt.LiveStream Then
+                a.AddRange({"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "26", "-pix_fmt", "yuv420p",
+                            "-g", F(Math.Round(fps)), "-c:a", "aac", "-b:a", "128k", "-f", "mpegts", "-"})
+                r.Encoder = "libx264" : r.UsedHardware = HardwareKind.Cpu
                 Return r
             End If
 
@@ -251,7 +320,16 @@ Namespace Core
                         target = ConvertArgs.TargetVideoKbps(preset.TargetSizeMB, re - rs, If(wantAudio, preset.AudioBitrateKbps, 0))
                         If target <= ConvertArgs.MinTargetKbps Then r.Notes.Add("note.target.toolong")
                     End If
-                    a.AddRange(Encoders.VideoArgs(preset, hw, target))
+                    If hdrOut Then
+                        Dim hp = preset.Clone()
+                        hp.TenBit = True
+                        a.AddRange(Encoders.VideoArgs(hp, hw, target))
+                        a.AddRange(ConvertArgs.ColorArgs(hdrClip.Info))
+                        If hdrClip.Info.DolbyVisionProfile > 0 Then r.Notes.Add("note.dv.timeline")
+                    Else
+                        a.AddRange(Encoders.VideoArgs(preset, hw, target))
+                        If hdrClip IsNot Nothing AndAlso preset.VideoCodec = VideoCodecKind.H264 Then r.Notes.Add("note.hdr.sdr")
+                    End If
                     If preset.VideoCodec = VideoCodecKind.H265 AndAlso (container = "mp4" OrElse container = "mov") Then a.AddRange({"-tag:v", "hvc1"})
                 End If
                 If wantAudio Then
@@ -276,7 +354,7 @@ Namespace Core
             Return r
         End Function
 
-        Private Function DrawText(c As TimelineClip, font As String, textFile As String, scale As Double) As String
+        Private Function DrawText(c As TimelineClip, font As String, textFile As String, scale As Double, origin As Double) As String
             Dim size = Math.Max(8, CInt(Math.Round(c.FontSize * scale)))
             Dim y As String
             Select Case c.Position
@@ -284,7 +362,7 @@ Namespace Core
                 Case TextPosition.Center : y = "(h-text_h)/2"
                 Case Else : y = "h-text_h-h*0.08"
             End Select
-            Dim s = F(c.Start), e = F(c.End)
+            Dim s = F(c.Start - origin), e = F(c.End - origin)
             ' Διαφάνεια για fade-in/out: min(1, (t-αρχή)/fadeIn, (τέλος-t)/fadeOut)
             Dim fi = F(Math.Max(0.001, c.FadeIn)), fo = F(Math.Max(0.001, c.FadeOut))
             Dim alpha = "max(0,min(1,min((t-" & s & ")/" & fi & ",(" & e & "-t)/" & fo & ")))"

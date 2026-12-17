@@ -86,6 +86,11 @@ Namespace Core
         Public Property KeepChapters As Boolean = True
         Public Property KeepMetadata As Boolean = True
         Public Property WebOptimized As Boolean = True
+        ''' <summary>
+        ''' Αν η πηγή έχει Dolby Vision, κράτα και τα μεταδεδομένα Dolby Vision. Γίνεται μόνο με τον x265 (CPU),
+        ''' οπότε το βίντεο κωδικοποιείται με CPU. Το HDR (HDR10/HLG) κρατιέται πάντα, όποιος κι αν είναι ο encoder.
+        ''' </summary>
+        Public Property KeepDolbyVision As Boolean
 
         Public ReadOnly Property IsAudioOnly As Boolean
             Get

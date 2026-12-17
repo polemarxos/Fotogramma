@@ -24,6 +24,30 @@ Namespace Core
         Public Property AudioCodec As String = ""
         Public Property Interlaced As Boolean
         Public Property Rotation As Integer
+        Public Property PixFmt As String = ""
+        Public Property ColorPrimaries As String = ""
+        Public Property ColorTransfer As String = ""
+        Public Property ColorSpace As String = ""
+        ''' <summary>Προφίλ Dolby Vision (π.χ. 8 για τα «DOLBY» βίντεο κινητών). 0 = όχι.</summary>
+        Public Property DolbyVisionProfile As Integer
+        Public Property DolbyVisionCompat As Integer
+
+        ''' <summary>HDR (HDR10/PQ, HLG ή Dolby Vision).</summary>
+        Public ReadOnly Property IsHdr As Boolean
+            Get
+                Return ColorTransfer = "smpte2084" OrElse ColorTransfer = "arib-std-b67" OrElse DolbyVisionProfile > 0
+            End Get
+        End Property
+
+        ''' <summary>Σύντομη περιγραφή για το UI: "HDR10", "HLG", "Dolby Vision 8.4"…</summary>
+        Public ReadOnly Property HdrLabel As String
+            Get
+                If DolbyVisionProfile > 0 Then Return "Dolby Vision " & DolbyVisionProfile.ToString(CultureInfo.InvariantCulture) & If(DolbyVisionCompat > 0, "." & DolbyVisionCompat.ToString(CultureInfo.InvariantCulture), "")
+                If ColorTransfer = "smpte2084" Then Return "HDR10"
+                If ColorTransfer = "arib-std-b67" Then Return "HLG"
+                Return ""
+            End Get
+        End Property
         Public Property Streams As New List(Of StreamInfo)
 
         Public ReadOnly Property HasVideo As Boolean
@@ -97,6 +121,10 @@ Namespace Core
                             If info.Fps <= 0 Then info.Fps = ParseRate(GetString(s, "r_frame_rate"))
                             Dim fo = GetString(s, "field_order")
                             info.Interlaced = fo <> "" AndAlso fo <> "progressive" AndAlso fo <> "unknown"
+                            info.PixFmt = GetString(s, "pix_fmt")
+                            info.ColorPrimaries = GetString(s, "color_primaries")
+                            info.ColorTransfer = GetString(s, "color_transfer")
+                            info.ColorSpace = GetString(s, "color_space")
                             If info.Duration <= 0 Then info.Duration = GetDouble(s, "duration")
                             Dim sdl As JsonElement
                             If s.TryGetProperty("side_data_list", sdl) AndAlso sdl.ValueKind = JsonValueKind.Array Then
@@ -104,6 +132,11 @@ Namespace Core
                                     Dim rot As JsonElement
                                     If sd.TryGetProperty("rotation", rot) AndAlso rot.ValueKind = JsonValueKind.Number Then
                                         info.Rotation = CInt(rot.GetDouble())
+                                    End If
+                                    Dim dv As JsonElement
+                                    If sd.TryGetProperty("dv_profile", dv) AndAlso dv.ValueKind = JsonValueKind.Number Then
+                                        info.DolbyVisionProfile = CInt(dv.GetDouble())
+                                        info.DolbyVisionCompat = CInt(GetDouble(sd, "dv_bl_signal_compatibility_id"))
                                     End If
                                 Next
                             End If

@@ -151,7 +151,31 @@ Namespace Core
             End Using
         End Function
 
-        Private Shared Sub KillQuietly(p As Process)
+        ''' <summary>Τρέχει και επιστρέφει τα bytes της εξόδου (π.χ. καρέ JPEG).</summary>
+        Public Shared Async Function CaptureBytesAsync(exe As String, args As IEnumerable(Of String), ct As CancellationToken, Optional timeoutMs As Integer = 60000) As Task(Of Byte())
+            Dim psi As New ProcessStartInfo(exe) With {.UseShellExecute = False, .CreateNoWindow = True, .RedirectStandardOutput = True, .RedirectStandardError = True}
+            For Each a In args
+                psi.ArgumentList.Add(a)
+            Next
+            Using p = Process.Start(psi), ms As New IO.MemoryStream()
+                Dim errTask = p.StandardError.ReadToEndAsync()
+                Using cts = CancellationTokenSource.CreateLinkedTokenSource(ct)
+                    cts.CancelAfter(timeoutMs)
+                    Try
+                        Await p.StandardOutput.BaseStream.CopyToAsync(ms, cts.Token).ConfigureAwait(False)
+                        Await p.WaitForExitAsync(cts.Token).ConfigureAwait(False)
+                    Catch ex As OperationCanceledException
+                        KillQuietly(p)
+                        Throw
+                    End Try
+                End Using
+                Await errTask.ConfigureAwait(False)
+                If p.ExitCode <> 0 Then Throw New InvalidOperationException(ShortError(errTask.Result))
+                Return ms.ToArray()
+            End Using
+        End Function
+
+        Public Shared Sub KillQuietly(p As Process)
             Try
                 If Not p.HasExited Then p.Kill(True)
             Catch

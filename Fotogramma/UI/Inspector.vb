@@ -229,7 +229,7 @@ Namespace UI
         Private Sub BuildVideo(c As TimelineClip)
             Dim inf = c.Info
             Dim sub_ = If(inf Is Nothing, Loc.L("ins.missing"),
-                          inf.DisplayWidth.ToString() & "×" & inf.DisplayHeight.ToString() & " · " & inf.VideoCodec & " · " & inf.Fps.ToString("0.##") & " fps")
+                          inf.DisplayWidth.ToString() & "×" & inf.DisplayHeight.ToString() & " · " & inf.VideoCodec & " · " & inf.Fps.ToString("0.##") & " fps" & If(inf.IsHdr, " · " & inf.HdrLabel, ""))
             Header(c.Name, sub_, Icons.Video)
             Dim linkedAudio = _project.Linked(c).FirstOrDefault(Function(x) x.Kind = TrackKind.Audio)
             Section(Loc.L("ins.timing.title"), (Nothing, Lbl(TimingText(c))), (Loc.L("ed.speed"), SpeedCombo(c, True)))
@@ -267,8 +267,8 @@ Namespace UI
             Section(Loc.L("ed.g.image"),
                     (Loc.L("ed.rotate"), rot),
                     (Loc.L("ed.mirror"), Flow(fh, fv)),
-                    (Loc.L("ed.crop"), Flow(Lbl("X"), nx, Lbl("Y"), ny)),
-                    ("", Flow(Lbl(Loc.L("ed.crop.w")), nw, Lbl(Loc.L("ed.crop.h")), nh)),
+                    (Loc.L("ed.crop"), NoWrap(Flow(CropLbl("X"), nx, CropLbl("Y"), ny))),
+                    ("", NoWrap(Flow(CropLbl(Loc.L("ed.crop.w")), nw, CropLbl(Loc.L("ed.crop.h")), nh))),
                     ("", Flow(autoCrop, resetCrop)))
             Section(Loc.L("ins.fades"), FadeRows(c))
             If linkedAudio IsNot Nothing Then
@@ -349,6 +349,19 @@ Namespace UI
             If disposing Then tip.Dispose()
             MyBase.Dispose(disposing)
         End Sub
+        ''' <summary>Γραμμή που δεν σπάει σε δεύτερη γραμμή (π.χ. οι τιμές της περικοπής).</summary>
+        Private Shared Function NoWrap(f As FlowLayoutPanel) As FlowLayoutPanel
+            f.WrapContents = False
+            Return f
+        End Function
+
+        Private Shared Function CropLbl(text As String) As Label
+            Dim l = Lbl(text)
+            l.Width = 26 : l.AutoSize = False
+            l.TextAlign = ContentAlignment.MiddleRight
+            l.Margin = New Padding(0, 6, 2, 0)
+            Return l
+        End Function
     End Class
 
 End Namespace

@@ -298,3 +298,185 @@ Public Class TimelineRenderIntegrationTests
         Assert.Equal("hevc", Probe(hb).VideoCodec)
     End Sub
 End Class
+
+Public Class HdrTests
+    Implements IClassFixture(Of FfmpegFixture)
+
+    Private ReadOnly F As FfmpegFixture
+
+    Public Sub New(f As FfmpegFixture)
+        Me.F = f
+    End Sub
+
+    Private Function Probe(path As String) As MediaInfo
+        Return F.Tools.ProbeAsync(path, CancellationToken.None).GetAwaiter().GetResult()
+    End Function
+
+    Private Sub Run(args As List(Of String))
+        Dim res = New FfmpegRunner().RunAsync(F.Tools.FfmpegPath, args, 2, Nothing, CancellationToken.None).GetAwaiter().GetResult()
+        Assert.True(res.Success, String.Join(" ", args) & Environment.NewLine & res.ErrorText)
+    End Sub
+
+    ''' <summary>Δοκιμαστικό HLG 10-bit (όπως τα «DOLBY» βίντεο κινητών, χωρίς το RPU).</summary>
+    Private Function MakeHlg() As String
+        Dim path = IO.Path.Combine(F.Dir, "hlg.mp4")
+        If File.Exists(path) Then Return path
+        Run(New List(Of String) From {"-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=2", "-f", "lavfi", "-i", "sine=d=2",
+            "-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error",
+            "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", "-c:a", "aac", "-shortest", path})
+        Return path
+    End Function
+
+    <Fact>
+    Public Sub ParsesHdrAndDolbyVision()
+        Dim json = "{""streams"":[{""index"":0,""codec_type"":""video"",""codec_name"":""hevc"",""width"":3840,""height"":2160,""pix_fmt"":""yuv420p10le""," &
+                   """color_primaries"":""bt2020"",""color_transfer"":""arib-std-b67"",""color_space"":""bt2020nc""," &
+                   """side_data_list"":[{""side_data_type"":""DOVI configuration record"",""dv_profile"":8,""dv_bl_signal_compatibility_id"":4}]}],""format"":{""duration"":""5""}}"
+        Dim m = MediaInfo.ParseFfprobeJson(json, "dv.mp4")
+        Assert.True(m.IsHdr)
+        Assert.Equal("Dolby Vision 8.4", m.HdrLabel)
+        Dim r As New BuildResult
+        Dim hb = BuiltInPresets.QualityWithLowSize()
+        Dim h = ConvertArgs.Hdr(m, hb, HardwareKind.Nvidia, r)
+        Assert.True(h.Preset.TenBit)
+        Assert.Equal({"-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"}, h.Args.ToArray())
+        Assert.Contains("note.dv.base", r.Notes)
+        Assert.False(h.Cpu)
+        ' Με «κράτα Dolby Vision» πάει σε x265 (CPU)
+        hb.KeepDolbyVision = True
+        Dim r2 As New BuildResult
+        Dim h2 = ConvertArgs.Hdr(m, hb, HardwareKind.Nvidia, r2)
+        Assert.True(h2.Cpu)
+        Assert.Contains("-dolbyvision", h2.Args)
+        Assert.Contains("note.dv.kept", r2.Notes)
+        ' Σε H.264 το HDR χάνεται: σημείωση
+        Dim r3 As New BuildResult
+        ConvertArgs.Hdr(m, BuiltInPresets.All(True)(1), HardwareKind.Cpu, r3)
+        Assert.Contains("note.hdr.sdr", r3.Notes)
+        Dim full = ConvertArgs.Build(m, BuiltInPresets.QualityWithLowSize(), "o.mp4", {"hevc_nvenc"})
+        Dim s = String.Join(" ", full.Args)
+        Assert.Contains("-c:v hevc_nvenc", s)
+        Assert.Contains("-pix_fmt p010le", s)
+        Assert.Contains("-color_trc arib-std-b67", s)
+    End Sub
+
+    <Fact>
+    Public Sub BatchKeepsHlg()
+        If Not F.Available Then Return
+        Dim info = Probe(MakeHlg())
+        Assert.Equal("HLG", info.HdrLabel)
+        Dim outPath = IO.Path.Combine(F.Dir, "hlg_out.mp4")
+        Dim b = ConvertArgs.Build(info, BuiltInPresets.QualityWithLowSize(), outPath, New String() {})
+        Run(b.Args)
+        Dim o = Probe(outPath)
+        Assert.Equal("arib-std-b67", o.ColorTransfer)
+        Assert.Equal("bt2020", o.ColorPrimaries)
+        Assert.Equal("yuv420p10le", o.PixFmt)
+        ' H.264: tone mapping σε SDR BT.709
+        Dim sdrPath = IO.Path.Combine(F.Dir, "hlg_sdr.mp4")
+        Dim b2 = ConvertArgs.Build(info, BuiltInPresets.All(True)(1), sdrPath, New String() {})
+        Assert.Contains("note.hdr.sdr", b2.Notes)
+        Run(b2.Args)
+        Assert.Equal("yuv420p", Probe(sdrPath).PixFmt)
+    End Sub
+
+    <Fact>
+    Public Sub TimelineKeepsHlgAndPreviewModesRun()
+        If Not F.Available Then Return
+        Dim p = Project.CreateDefault()
+        TimelineOps.AddMedia(p, Probe(MakeHlg()), 0)
+        TimelineOps.AddMedia(p, Probe(F.Sample), 2)
+        TimelineOps.AddText(p, 0.5, "HDR τίτλος").FadeIn = 0.3
+        Dim err As String = Nothing
+        Dim outPath = IO.Path.Combine(F.Dir, "tl_hlg.mkv")
+        Dim h265 = BuiltInPresets.All(True)(2)
+        Run(TimelineRenderer.Build(p, h265, outPath, New String() {}, New RenderOptions With {.TempDir = F.Dir}, err).Args)
+        Dim o = Probe(outPath)
+        Assert.Equal("arib-std-b67", o.ColorTransfer)
+        Assert.Equal("yuv420p10le", o.PixFmt)
+
+        ' Καρέ στο stdout (JPEG) για τη στατική προεπισκόπηση
+        Dim frame = TimelineRenderer.Build(p, h265, "", New String() {}, New RenderOptions With {.Preview = True, .FrameAt = 1, .FrameToStdout = True, .TempDir = F.Dir, .HwDecode = True}, err)
+        Dim cap = FfmpegRunner.CaptureBytesAsync(F.Tools.FfmpegPath, frame.Args, CancellationToken.None).GetAwaiter().GetResult()
+        Assert.True(cap.Length > 1000)
+        Assert.Equal(&HFF, cap(0))
+        Assert.Equal(&HD8, cap(1))
+
+        ' Ζωντανή ροή MPEG-TS από τη θέση 1"
+        Dim live = TimelineRenderer.Build(p, h265, "", New String() {}, New RenderOptions With {.Preview = True, .LiveStream = True, .LiveFrom = 1, .TempDir = F.Dir, .HwDecode = True}, err)
+        Assert.Null(err)
+        Dim ts = FfmpegRunner.CaptureBytesAsync(F.Tools.FfmpegPath, live.Args, CancellationToken.None).GetAwaiter().GetResult()
+        Assert.True(ts.Length > 10000)
+        Assert.Equal(&H47, ts(0))     ' MPEG-TS sync byte
+        Dim tsPath = IO.Path.Combine(F.Dir, "live.ts")
+        File.WriteAllBytes(tsPath, ts)
+        Assert.InRange(Probe(tsPath).Duration, p.Duration - 1 - 0.3, p.Duration - 1 + 0.3)
+    End Sub
+End Class
+
+Public Class SeekRenderTests
+    Implements IClassFixture(Of FfmpegFixture)
+
+    Private ReadOnly F As FfmpegFixture
+
+    Public Sub New(f As FfmpegFixture)
+        Me.F = f
+    End Sub
+
+    Private Sub Run(args As List(Of String))
+        Dim res = New FfmpegRunner().RunAsync(F.Tools.FfmpegPath, args, 2, Nothing, CancellationToken.None).GetAwaiter().GetResult()
+        Assert.True(res.Success, String.Join(" ", args) & Environment.NewLine & res.ErrorText)
+    End Sub
+
+    Private Function Psnr(a As String, b As String) As Double
+        Dim psi As New Diagnostics.ProcessStartInfo(F.Tools.FfmpegPath) With {.RedirectStandardError = True, .UseShellExecute = False}
+        For Each x In {"-hide_banner", "-i", a, "-i", b, "-lavfi", "psnr", "-f", "null", "-"}
+            psi.ArgumentList.Add(x)
+        Next
+        Using p = Diagnostics.Process.Start(psi)
+            Dim err = p.StandardError.ReadToEnd()
+            p.WaitForExit()
+            Dim m = Text.RegularExpressions.Regex.Match(err, "average:(inf|[0-9.]+)")
+            Assert.True(m.Success, err)
+            Return If(m.Groups(1).Value = "inf", 100, Double.Parse(m.Groups(1).Value, Globalization.CultureInfo.InvariantCulture))
+        End Using
+    End Function
+
+    ''' <summary>Ένα καρέ στη μέση (με παράλειψη της αρχής του κλιπ) πρέπει να είναι ίδιο με το καρέ της πλήρους απόδοσης.</summary>
+    <Fact>
+    Public Sub FrameInsideClipMatchesFullRender()
+        If Not F.Available Then Return
+        Dim src = IO.Path.Combine(F.Dir, "counter.mp4")
+        If Not File.Exists(src) Then
+            Run(New List(Of String) From {"-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=12", "-f", "lavfi", "-i", "sine=d=12",
+                "-c:v", "libx264", "-preset", "ultrafast", "-g", "50", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", src})
+        End If
+        Dim info = F.Tools.ProbeAsync(src, CancellationToken.None).GetAwaiter().GetResult()
+        Dim p = Project.CreateDefault()
+        Dim clips = TimelineOps.AddMedia(p, info, 1)
+        clips(0).FadeOut = 1
+        Dim t = TimelineOps.AddText(p, 4, "Τίτλος", 4)
+        t.FadeIn = 1
+        Dim err As String = Nothing
+        Dim preset = BuiltInPresets.All(True)(1)
+        Dim full = IO.Path.Combine(F.Dir, "seek_full.mp4")
+        Run(TimelineRenderer.Build(p, preset, full, New String() {}, New RenderOptions With {.TempDir = F.Dir}, err).Args)
+        For Each at In {7.52, 12.6}
+            Dim fa = IO.Path.Combine(F.Dir, "seek_a.png"), fb = IO.Path.Combine(F.Dir, "seek_b.png")
+            Run(TimelineRenderer.Build(p, preset, fa, New String() {}, New RenderOptions With {.FrameAt = at, .TempDir = F.Dir}, err).Args)
+            Run(New List(Of String) From {"-y", "-ss", at.ToString(Globalization.CultureInfo.InvariantCulture), "-i", full, "-frames:v", "1", fb})
+            Assert.True(Psnr(fa, fb) > 25, "frame at " & at.ToString())
+        Next
+        ' Εξαγωγή διαστήματος που αρχίζει μέσα στο κλιπ: σωστή διάρκεια με ήχο
+        p.RangeIn = 6 : p.RangeOut = 10
+        Dim part = IO.Path.Combine(F.Dir, "seek_part.mp4")
+        Run(TimelineRenderer.Build(p, preset, part, New String() {}, New RenderOptions With {.TempDir = F.Dir, .UseRange = True}, err).Args)
+        Dim pi = F.Tools.ProbeAsync(part, CancellationToken.None).GetAwaiter().GetResult()
+        Assert.InRange(pi.Duration, 3.8, 4.2)
+        Assert.True(pi.HasAudio)
+        Dim fc = IO.Path.Combine(F.Dir, "seek_c.png"), fd = IO.Path.Combine(F.Dir, "seek_d.png")
+        Run(New List(Of String) From {"-y", "-ss", "1.52", "-i", part, "-frames:v", "1", fc})
+        Run(New List(Of String) From {"-y", "-ss", "7.52", "-i", full, "-frames:v", "1", fd})
+        Assert.True(Psnr(fc, fd) > 25)
+    End Sub
+End Class
