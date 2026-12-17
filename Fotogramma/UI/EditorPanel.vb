@@ -45,6 +45,10 @@ Namespace UI
         Private btnPlay, btnUndo, btnRedo, btnLink, btnSnap, btnCancel, btnExport, btnFiles, btnFx As IconButton
         Private ReadOnly exportMenu As New ContextMenuStrip
         Private miFast As ToolStripMenuItem
+        Private Const LVM_SETICONSPACING As Integer = &H1035
+        <Runtime.InteropServices.DllImport("user32.dll")>
+        Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
+        End Function
         Private Const ThumbW As Integer = 112
         Private Const ThumbH As Integer = 63
 
@@ -120,6 +124,8 @@ Namespace UI
 
             ' ===== Βιβλιοθήκη: αρχεία (μικρογραφίες) και λίστα εφέ (FX) =====
             mediaList.LargeImageList = thumbs
+            ' Πυκνότερο πλέγμα μικρογραφιών (2 ανά σειρά στο συνηθισμένο πλάτος).
+            AddHandler mediaList.HandleCreated, Sub() SendMessage(mediaList.Handle, LVM_SETICONSPACING, IntPtr.Zero, New IntPtr(((ThumbH + 30) << 16) Or (ThumbW + 10)))
             AddHandler mediaList.ItemDrag, Sub(s, e)
                                                Dim paths = mediaList.SelectedItems.Cast(Of ListViewItem)().Select(Function(i) CStr(i.Tag)).ToArray()
                                                If paths.Length > 0 Then mediaList.DoDragDrop(New DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy)
