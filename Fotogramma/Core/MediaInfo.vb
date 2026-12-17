@@ -50,6 +50,13 @@ Namespace Core
         End Property
         Public Property Streams As New List(Of StreamInfo)
 
+        ''' <summary>Στατική εικόνα (PNG, JPG…): χωρίς διάρκεια, μπαίνει στη γραμμή χρόνου όσο θέλουμε.</summary>
+        Public ReadOnly Property IsImage As Boolean
+            Get
+                Return OutputNaming.IsImageFile(Path) AndAlso HasVideo
+            End Get
+        End Property
+
         Public ReadOnly Property HasVideo As Boolean
             Get
                 Return Streams.Any(Function(s) s.Kind = "video" AndAlso Not s.IsAttachedPicture)

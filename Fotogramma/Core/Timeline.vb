@@ -10,12 +10,23 @@ Namespace Core
         Video
         Audio
         Text
+        ''' <summary>Κανάλι εφέ (FX): φίλτρα και μεταβάσεις πάνω στην εικόνα από κάτω.</summary>
+        Effect
     End Enum
 
     Public Enum TextPosition
         Bottom
         Center
         Top
+        ''' <summary>Ελεύθερη θέση (PosX/PosY), π.χ. μετά από σύρσιμο στην προεπισκόπηση.</summary>
+        Custom
+    End Enum
+
+    Public Enum TextAnimation
+        None
+        Typewriter
+        SlideIn
+        Pop
     End Enum
 
     ''' <summary>Ένα κομμάτι στη γραμμή χρόνου (βίντεο, ήχος ή κείμενο).</summary>
@@ -49,6 +60,26 @@ Namespace Core
         Public Property Color As String = "#FFFFFF"
         Public Property Position As TextPosition = TextPosition.Bottom
         Public Property Box As Boolean = True
+        Public Property Animation As TextAnimation = TextAnimation.None
+
+        ' --- θέση/μέγεθος στην εικόνα (βίντεο, εικόνα, κείμενο) ---
+        ''' <summary>Κέντρο ως ποσοστό του πλάτους/ύψους του καμβά (0.5 = στη μέση).</summary>
+        Public Property PosX As Double = 0.5
+        Public Property PosY As Double = 0.5
+        ''' <summary>Μέγεθος βίντεο/εικόνας σε σχέση με το «χωράει στον καμβά» (1 = όλη η οθόνη).</summary>
+        Public Property Scale As Double = 1.0
+        ''' <summary>Περιστροφή σε μοίρες (ελεύθερη, δεξιόστροφα).</summary>
+        Public Property Angle As Double
+
+        ' --- εφέ (FX) ---
+        Public Property Effect As String = ""
+        ''' <summary>Ένταση 0–1 (η σημασία εξαρτάται από το εφέ).</summary>
+        Public Property Amount As Double = 0.5
+        ''' <summary>Κατεύθυνση για wipe/slide: left, right, up, down.</summary>
+        Public Property Direction As String = "left"
+        Public Property LutPath As String = ""
+        ''' <summary>Περιοχή (για θόλωμα/pixelate), ως ποσοστά του καμβά.</summary>
+        Public Property Region As New RegionRect
 
         <JsonIgnore> Public ReadOnly Property Duration As Double
             Get
@@ -65,6 +96,7 @@ Namespace Core
         <JsonIgnore> Public ReadOnly Property Name As String
             Get
                 If Kind = TrackKind.Text Then Return If(Text, "").Replace(vbCr, " ").Replace(vbLf, " ")
+                If Kind = TrackKind.Effect Then Return Effects.DisplayName(Effect)
                 Return Path.GetFileName(SourcePath)
             End Get
         End Property
@@ -72,7 +104,7 @@ Namespace Core
         ''' <summary>Μέγιστη διάρκεια πηγής (για να μην επεκταθεί πέρα από το αρχείο).</summary>
         <JsonIgnore> Public ReadOnly Property SourceLength As Double
             Get
-                If Kind = TrackKind.Text Then Return Double.MaxValue
+                If IsFreeLength Then Return Double.MaxValue
                 Return If(Info IsNot Nothing AndAlso Info.Duration > 0, Info.Duration, SourceOut)
             End Get
         End Property
@@ -86,12 +118,43 @@ Namespace Core
             Return t >= Start - 0.0005 AndAlso t < [End] - 0.0005
         End Function
 
+        ''' <summary>Κείμενο, εφέ ή εικόνα: χωρίς όρια πηγής, η διάρκεια ορίζεται ελεύθερα.</summary>
+        <JsonIgnore> Public ReadOnly Property IsFreeLength As Boolean
+            Get
+                Return Kind = TrackKind.Text OrElse Kind = TrackKind.Effect OrElse (Info IsNot Nothing AndAlso Info.IsImage)
+            End Get
+        End Property
+
+        ''' <summary>Έχει αρχείο πηγής (βίντεο, ήχος, εικόνα).</summary>
+        <JsonIgnore> Public ReadOnly Property HasSource As Boolean
+            Get
+                Return Kind = TrackKind.Video OrElse Kind = TrackKind.Audio
+            End Get
+        End Property
+
+        ''' <summary>Αλλαγμένη θέση/μέγεθος/περιστροφή (εικόνα σε εικόνα).</summary>
+        Public Function HasTransform() As Boolean
+            Return Math.Abs(PosX - 0.5) > 0.0005 OrElse Math.Abs(PosY - 0.5) > 0.0005 OrElse Math.Abs(Scale - 1) > 0.0005 OrElse Math.Abs(Angle) > 0.01
+        End Function
+
         Public Function ShallowCopy() As TimelineClip
             Return DirectCast(MemberwiseClone(), TimelineClip)
         End Function
 
         Public Function HasGeometry() As Boolean
-            Return Rotate <> 0 OrElse FlipH OrElse FlipV OrElse Crop.IsSet
+            Return Rotate <> 0 OrElse FlipH OrElse FlipV OrElse Crop.IsSet OrElse HasTransform()
+        End Function
+    End Class
+
+    ''' <summary>Ορθογώνιο ως ποσοστά (0–1) του καμβά.</summary>
+    Public Class RegionRect
+        Public Property X As Double = 0.35
+        Public Property Y As Double = 0.3
+        Public Property Width As Double = 0.3
+        Public Property Height As Double = 0.3
+
+        Public Function Copy() As RegionRect
+            Return New RegionRect With {.X = X, .Y = Y, .Width = Width, .Height = Height}
         End Function
     End Class
 
@@ -106,6 +169,7 @@ Namespace Core
     Public Class Project
         Public Const MaxVideoTracks As Integer = 3
         Public Const MaxAudioTracks As Integer = 3
+        Public Const MaxEffectTracks As Integer = 3
 
         Public Property Version As Integer = 1
         Public Property Width As Integer = 1920
@@ -123,6 +187,7 @@ Namespace Core
         Public Shared Function CreateDefault() As Project
             Dim p As New Project
             p.Tracks.Add(New Track With {.Kind = TrackKind.Text})
+            p.Tracks.Add(New Track With {.Kind = TrackKind.Effect})
             p.Tracks.Add(New Track With {.Kind = TrackKind.Video})
             p.Tracks.Add(New Track With {.Kind = TrackKind.Audio})
             p.Tracks.Add(New Track With {.Kind = TrackKind.Audio})
@@ -135,7 +200,13 @@ Namespace Core
         End Function
 
         Public Function TrackName(t As Track) As String
-            Dim prefix = If(t.Kind = TrackKind.Video, "V", If(t.Kind = TrackKind.Audio, "A", "T"))
+            Dim prefix As String
+            Select Case t.Kind
+                Case TrackKind.Video : prefix = "V"
+                Case TrackKind.Audio : prefix = "A"
+                Case TrackKind.Effect : prefix = "FX"
+                Case Else : prefix = "T"
+            End Select
             Return prefix & (TracksOf(t.Kind).IndexOf(t) + 1).ToString(CultureInfo.InvariantCulture)
         End Function
 
@@ -176,6 +247,7 @@ Namespace Core
             If kind = TrackKind.Video AndAlso existing.Count >= MaxVideoTracks Then Return Nothing
             If kind = TrackKind.Audio AndAlso existing.Count >= MaxAudioTracks Then Return Nothing
             If kind = TrackKind.Text AndAlso existing.Count >= 1 Then Return Nothing
+            If kind = TrackKind.Effect AndAlso existing.Count >= MaxEffectTracks Then Return Nothing
             Dim t As New Track With {.Kind = kind}
             ' Σειρά: T, V(ν..1) δεν μας νοιάζει εδώ· αποθηκεύουμε ανά είδος με τη σειρά προσθήκης.
             Dim lastIdx = Tracks.FindLastIndex(Function(x) x.Kind = kind)
@@ -209,6 +281,7 @@ Namespace Core
             If Not p.Tracks.Any(Function(t) t.Kind = TrackKind.Video) Then p.Tracks.Add(New Track With {.Kind = TrackKind.Video})
             If Not p.Tracks.Any(Function(t) t.Kind = TrackKind.Audio) Then p.Tracks.Add(New Track With {.Kind = TrackKind.Audio})
             If Not p.Tracks.Any(Function(t) t.Kind = TrackKind.Text) Then p.Tracks.Insert(0, New Track With {.Kind = TrackKind.Text})
+            If Not p.Tracks.Any(Function(t) t.Kind = TrackKind.Effect) Then p.Tracks.Insert(1, New Track With {.Kind = TrackKind.Effect})
             Return p
         End Function
 
@@ -281,19 +354,21 @@ Namespace Core
     Public Module TimelineOps
 
         Public Const MinClipLength As Double = 0.05
+        ''' <summary>Αρχική διάρκεια μιας εικόνας στη γραμμή χρόνου.</summary>
+        Public Const ImageDuration As Double = 5
 
         ''' <summary>Προσθέτει αρχείο: βίντεο στο κανάλι V και ο ήχος του (συνδεδεμένος) στο κανάλι A.</summary>
         Public Function AddMedia(p As Project, info As MediaInfo, start As Double, Optional videoTrack As Track = Nothing, Optional audioTrack As Track = Nothing) As List(Of TimelineClip)
             Dim added As New List(Of TimelineClip)
-            If info.HasVideo AndAlso p.AutoFormat AndAlso Not p.AllClips.Any(Function(c) c.Kind = TrackKind.Video) Then
+            If info.HasVideo AndAlso Not info.IsImage AndAlso p.AutoFormat AndAlso Not p.AllClips.Any(Function(c) c.Kind = TrackKind.Video AndAlso Not (c.Info IsNot Nothing AndAlso c.Info.IsImage)) Then
                 If info.DisplayWidth > 0 AndAlso info.DisplayHeight > 0 Then
                     p.Width = info.DisplayWidth - (info.DisplayWidth Mod 2)
                     p.Height = info.DisplayHeight - (info.DisplayHeight Mod 2)
                 End If
                 If info.Fps > 1 AndAlso info.Fps < 121 Then p.Fps = Math.Round(info.Fps, 3)
             End If
-            Dim link = If(info.HasVideo AndAlso info.HasAudio, Guid.NewGuid().ToString("N").Substring(0, 8), "")
-            Dim dur = info.Duration
+            Dim link = If(info.HasVideo AndAlso info.HasAudio AndAlso Not info.IsImage, Guid.NewGuid().ToString("N").Substring(0, 8), "")
+            Dim dur = If(info.IsImage, ImageDuration, info.Duration)
             If info.HasVideo Then
                 Dim vt = If(videoTrack, p.TracksOf(TrackKind.Video).First())
                 Dim v = info.Streams.First(Function(s) s.Kind = "video" AndAlso Not s.IsAttachedPicture)
@@ -301,7 +376,7 @@ Namespace Core
                                                 .SourceIn = 0, .SourceOut = dur, .Start = start, .LinkId = link}
                 vt.Clips.Add(c) : added.Add(c)
             End If
-            If info.HasAudio Then
+            If info.HasAudio AndAlso Not info.IsImage Then
                 Dim at = If(audioTrack, p.TracksOf(TrackKind.Audio).First())
                 Dim a = info.Streams.First(Function(s) s.Kind = "audio")
                 Dim c As New TimelineClip With {.Kind = TrackKind.Audio, .SourcePath = info.Path, .Info = info, .StreamIndex = a.Index,
@@ -361,6 +436,7 @@ Namespace Core
             Dim n = c.ShallowCopy()
             n.Id = Guid.NewGuid().ToString("N").Substring(0, 12)
             n.Crop = New CropRect With {.X = c.Crop.X, .Y = c.Crop.Y, .Width = c.Crop.Width, .Height = c.Crop.Height}
+            n.Region = c.Region.Copy()
             Return n
         End Function
 
@@ -389,11 +465,11 @@ Namespace Core
 
         ''' <summary>Μετακίνηση αριστερής άκρης κατά delta (σύρσιμο άκρης). Επιστρέφει το delta που εφαρμόστηκε.</summary>
         Public Function TrimLeftEdge(clip As TimelineClip, delta As Double) As Double
-            Dim minDelta = -Math.Min(clip.Start, If(clip.Kind = TrackKind.Text, clip.Start, clip.SourceIn / clip.Speed))
+            Dim minDelta = -Math.Min(clip.Start, If(clip.IsFreeLength, clip.Start, clip.SourceIn / clip.Speed))
             Dim maxDelta = clip.Duration - MinClipLength
             Dim d = Math.Max(minDelta, Math.Min(maxDelta, delta))
             clip.Start += d
-            If clip.Kind = TrackKind.Text Then
+            If clip.IsFreeLength Then
                 clip.SourceOut -= d
             Else
                 clip.SourceIn += d * clip.Speed
@@ -402,7 +478,7 @@ Namespace Core
         End Function
 
         Public Function TrimRightEdge(clip As TimelineClip, delta As Double) As Double
-            Dim maxDelta = If(clip.Kind = TrackKind.Text, 3600, (clip.SourceLength - clip.SourceOut) / clip.Speed)
+            Dim maxDelta = If(clip.IsFreeLength, 3600, (clip.SourceLength - clip.SourceOut) / clip.Speed)
             Dim minDelta = -(clip.Duration - MinClipLength)
             Dim d = Math.Max(minDelta, Math.Min(maxDelta, delta))
             clip.SourceOut += d * clip.Speed
@@ -458,7 +534,7 @@ Namespace Core
         ''' <summary>Συνδέει ένα βίντεο με ένα κλιπ ήχου (π.χ. μετά από Unlink).</summary>
         Public Function Link(p As Project, clips As IEnumerable(Of TimelineClip)) As Boolean
             Dim list = clips.Distinct().ToList()
-            If list.Count < 2 OrElse list.Any(Function(c) c.Kind = TrackKind.Text) Then Return False
+            If list.Count < 2 OrElse list.Any(Function(c) Not c.HasSource) Then Return False
             Dim id = Guid.NewGuid().ToString("N").Substring(0, 8)
             For Each c In list
                 c.LinkId = id
@@ -514,6 +590,100 @@ Namespace Core
                 If d < bestD Then bestD = d : best = x
             Next
             Return best
+        End Function
+
+        ''' <summary>
+        ''' Προσθέτει εφέ στο πρώτο κανάλι FX που είναι ελεύθερο σε αυτό το διάστημα (ή σε νέο, ως FX3).
+        ''' Οι μεταβάσεις μπαίνουν κεντραρισμένες στο κοντινότερο σημείο κοπής.
+        ''' </summary>
+        Public Function AddEffect(p As Project, effectId As String, start As Double, Optional target As Track = Nothing, Optional duration As Double = -1) As TimelineClip
+            Dim def = Effects.Find(effectId)
+            If def Is Nothing Then Return Nothing
+            Dim dur = If(duration > 0, duration, def.DefaultDuration)
+            Dim s = Math.Max(0, start)
+            If def.IsTransition Then
+                Dim cut = FindCut(p, start, Double.MaxValue)
+                If cut Is Nothing Then Return Nothing
+                Dim a = cut.Value.A, b = cut.Value.B
+                dur = Math.Max(0.1, Math.Min(dur, Math.Min(a.Duration, b.Duration)))
+                s = Math.Max(0, cut.Value.T - dur / 2)
+            End If
+            Dim e = s + dur
+            Dim free = Function(t As Track) Not t.Clips.Any(Function(x) x.Start < e - 0.001 AndAlso x.End > s + 0.001)
+            Dim tr = target
+            If tr Is Nothing OrElse tr.Kind <> TrackKind.Effect OrElse Not free(tr) Then
+                tr = p.TracksOf(TrackKind.Effect).FirstOrDefault(free)
+                If tr Is Nothing Then tr = p.AddTrack(TrackKind.Effect)
+                If tr Is Nothing Then tr = If(target IsNot Nothing AndAlso target.Kind = TrackKind.Effect, target, p.TracksOf(TrackKind.Effect).Last())
+            End If
+            Dim c As New TimelineClip With {.Kind = TrackKind.Effect, .Effect = def.Id, .Amount = def.DefaultAmount, .SourceIn = 0, .SourceOut = dur, .Start = s}
+            tr.Clips.Add(c)
+            Return c
+        End Function
+
+        ''' <summary>Το σημείο κοπής (τέλος ενός κλιπ βίντεο = αρχή του επόμενου στο ίδιο κανάλι) πιο κοντά στο t.</summary>
+        Public Function FindCut(p As Project, t As Double, tolerance As Double) As (A As TimelineClip, B As TimelineClip, T As Double)?
+            Dim best As (A As TimelineClip, B As TimelineClip, T As Double)? = Nothing
+            Dim bestD = tolerance
+            For Each tr In p.TracksOf(TrackKind.Video)
+                For Each b In tr.Clips
+                    Dim a = tr.Clips.FirstOrDefault(Function(x) x IsNot b AndAlso Math.Abs(x.End - b.Start) < 0.02)
+                    If a Is Nothing Then Continue For
+                    Dim dd = Math.Abs(b.Start - t)
+                    If dd < bestD Then bestD = dd : best = (a, b, b.Start)
+                Next
+            Next
+            Return best
+        End Function
+
+        ''' <summary>Μια μετάβαση που βρίσκει σημείο κοπής κάτω της.</summary>
+        Public Structure TransitionInfo
+            Public Fx As TimelineClip
+            Public A As TimelineClip
+            Public B As TimelineClip
+            Public Cut As Double
+        End Structure
+
+        ''' <summary>Όλες οι μεταβάσεις: για κάθε κλιπ που «μπαίνει» (B), η μετάβαση από το προηγούμενο (A).</summary>
+        Public Function Transitions(p As Project) As Dictionary(Of TimelineClip, TransitionInfo)
+            Dim map As New Dictionary(Of TimelineClip, TransitionInfo)
+            For Each ft In p.TracksOf(TrackKind.Effect).Where(Function(x) Not x.Hidden)
+                For Each fx In ft.Clips.Where(Function(c) Effects.IsTransition(c))
+                    For Each tr In p.TracksOf(TrackKind.Video)
+                        Dim cuts = tr.Clips.Where(Function(b) b.Start > fx.Start + 0.01 AndAlso b.Start < fx.End - 0.01).
+                                   Select(Function(b) (B:=b, A:=tr.Clips.FirstOrDefault(Function(x) x IsNot b AndAlso Math.Abs(x.End - b.Start) < 0.02))).
+                                   Where(Function(x) x.A IsNot Nothing).
+                                   OrderBy(Function(x) Math.Abs(x.B.Start - (fx.Start + fx.End) / 2)).ToList()
+                        If cuts.Count = 0 Then Continue For
+                        Dim cc = cuts(0)
+                        If Not map.ContainsKey(cc.B) Then map(cc.B) = New TransitionInfo With {.Fx = fx, .A = cc.A, .B = cc.B, .Cut = cc.B.Start}
+                    Next
+                Next
+            Next
+            Return map
+        End Function
+
+        ''' <summary>Μέγεθος (pixels) της εικόνας του κλιπ μετά από περικοπή και στροφή 90°.</summary>
+        Public Function SourceSize(c As TimelineClip, w As Integer, h As Integer) As (W As Integer, H As Integer)
+            Dim sw = If(c.Info IsNot Nothing AndAlso c.Info.DisplayWidth > 0, c.Info.DisplayWidth, w)
+            Dim sh = If(c.Info IsNot Nothing AndAlso c.Info.DisplayHeight > 0, c.Info.DisplayHeight, h)
+            If c.Crop.IsSet Then sw = c.Crop.Width : sh = c.Crop.Height
+            Dim r = ((c.Rotate Mod 360) + 360) Mod 360
+            If r = 90 OrElse r = 270 Then
+                Dim tmp = sw : sw = sh : sh = tmp
+            End If
+            Return (Math.Max(2, sw), Math.Max(2, sh))
+        End Function
+
+        ''' <summary>
+        ''' Θέση και μέγεθος ενός βίντεο/εικόνας στον καμβά w×h: κέντρο, πλάτος/ύψος (πριν από την περιστροφή) και γωνία.
+        ''' </summary>
+        Public Function VideoBox(c As TimelineClip, w As Integer, h As Integer) As (CX As Double, CY As Double, W As Integer, H As Integer, Angle As Double)
+            Dim src = SourceSize(c, w, h)
+            Dim fit = Math.Min(w / CDbl(src.W), h / CDbl(src.H))
+            Dim bw = Math.Max(2, CInt(Math.Round(src.W * fit * Math.Max(0.02, c.Scale) / 2)) * 2)
+            Dim bh = Math.Max(2, CInt(Math.Round(src.H * fit * Math.Max(0.02, c.Scale) / 2)) * 2)
+            Return (c.PosX * w, c.PosY * h, bw, bh, c.Angle)
         End Function
 
         ''' <summary>Το πάνω ορατό κλιπ βίντεο στη θέση t (για την προεπισκόπηση).</summary>

@@ -25,6 +25,8 @@ Namespace Core
         Public Property PreviewSize As Integer = 640
         ''' <summary>Καρέ ως JPEG στην έξοδο (stdout) αντί για αρχείο PNG.</summary>
         Public Property FrameToStdout As Boolean
+        ''' <summary>Κλιπ που δεν αποδίδονται (π.χ. αυτό που σέρνεται στην προεπισκόπηση).</summary>
+        Public Property Exclude As HashSet(Of String)
     End Class
 
     ''' <summary>Μετατρέπει όλη τη γραμμή χρόνου σε μία εντολή ffmpeg (filter_complex).</summary>
@@ -57,7 +59,8 @@ Namespace Core
             Dim clips = p.AllClips.ToList()
             Dim v = clips.Where(Function(c) c.Kind = TrackKind.Video).ToList()
             Dim a = clips.Where(Function(c) c.Kind = TrackKind.Audio).ToList()
-            If v.Count <> 1 OrElse a.Count > 1 OrElse clips.Any(Function(c) c.Kind = TrackKind.Text) Then Return False
+            If v.Count <> 1 OrElse a.Count > 1 OrElse clips.Any(Function(c) c.Kind = TrackKind.Text OrElse c.Kind = TrackKind.Effect) Then Return False
+            If IsImage(v(0)) Then Return False
             If p.SubtitlePath <> "" AndAlso p.BurnSubtitles Then Return False
             Dim vc = v(0)
             If p.TrackOf(vc).Hidden OrElse vc.HasGeometry() OrElse Math.Abs(vc.Speed - 1) > 0.001 OrElse vc.FadeIn > 0 OrElse vc.FadeOut > 0 Then Return False
@@ -106,6 +109,15 @@ Namespace Core
                 rs = Math.Max(0, p.RangeIn) : re = Math.Min(total, p.RangeOut)
             End If
             If re - rs < 0.01 Then errorKey = "err.emptyrange" : Return Nothing
+            ' Το πάγωμα καρέ και το «ανάποδα» χρειάζονται καρέ πριν (ή μετά) από το ζητούμενο διάστημα:
+            ' η απόδοση αρχίζει νωρίτερα και η έξοδος κόβεται στο outStart–outEnd.
+            Dim outStart = rs, outEnd = re
+            For Each fx In p.TracksOf(TrackKind.Effect).Where(Function(x) Not x.Hidden).SelectMany(Function(x) x.Clips).
+                           Where(Function(c) (c.Effect = "freeze" OrElse c.Effect = "reverse") AndAlso c.Start < outEnd AndAlso c.End > outStart)
+                rs = Math.Min(rs, fx.Start)
+                If fx.Effect = "reverse" Then re = Math.Min(total, Math.Max(re, Math.Min(fx.End, fx.Start + Effects.MaxReverseSeconds)))
+            Next
+            Dim lead = outStart - rs
 
             Dim W = Math.Max(16, p.Width - (p.Width Mod 2)), H = Math.Max(16, p.Height - (p.Height Mod 2))
             Dim fps = If(p.Fps > 0, p.Fps, 30)
@@ -155,10 +167,30 @@ Namespace Core
                                inputIndex += 1
                                Return inputIndex - 1
                            End Function
-            ' Τοποθέτηση ενός κλιπ στη γραμμή (σχετικά με το rs): κόβει ό,τι πέφτει πριν από το rs.
-            Dim place = Function(c As TimelineClip, skip As Double, audio As Boolean) As List(Of String)
+            Dim excluded = Function(c As TimelineClip) opt.Exclude IsNot Nothing AndAlso opt.Exclude.Contains(c.Id)
+            Dim lastPad As (PadIn As Double, PadOut As Double) = (0.0, 0.0)
+            ' Είσοδος βίντεο/εικόνας, με επέκταση eIn/eOut για τις μεταβάσεις (όσο δεν φτάνει η πηγή: πάγωμα καρέ με tpad).
+            Dim addVideoInput = Function(c As TimelineClip, eIn As Double, eOut As Double, sk As Double) As Integer
+                                    If IsImage(c) Then
+                                        a.AddRange({"-loop", "1", "-framerate", F(fps), "-t", F(Math.Max(0.05, c.Duration + eIn + eOut - sk)), "-i", c.SourcePath})
+                                        lastPad = (0.0, 0.0)
+                                    Else
+                                        If opt.HwDecode Then a.AddRange({"-hwaccel", "auto"})
+                                        Dim wantIn = c.SourceIn + (sk - eIn) * c.Speed
+                                        Dim realIn = Math.Max(0, wantIn)
+                                        Dim wantOut = c.SourceOut + eOut * c.Speed
+                                        Dim limit = If(c.Info IsNot Nothing AndAlso c.Info.Duration > 0, Math.Max(c.SourceOut, c.Info.Duration), wantOut)
+                                        Dim realOut = Math.Min(wantOut, limit)
+                                        lastPad = ((realIn - wantIn) / c.Speed, (wantOut - realOut) / c.Speed)
+                                        a.AddRange({"-ss", F(realIn), "-t", F(Math.Max(0.01, realOut - realIn)), "-i", c.SourcePath})
+                                    End If
+                                    inputIndex += 1
+                                    Return inputIndex - 1
+                                End Function
+            ' Τοποθέτηση στη γραμμή (σχετικά με το rs) ενός stream που αρχίζει στο startAbs: κόβει ό,τι πέφτει πριν από το rs.
+            Dim place = Function(startAbs As Double, audio As Boolean) As List(Of String)
                             Dim res As New List(Of String)
-                            Dim startAt = c.Start + skip - rs
+                            Dim startAt = startAbs - rs
                             If startAt < -0.0005 Then
                                 res.Add(If(audio, "atrim=start=", "trim=start=") & F(-startAt))
                                 res.Add(If(audio, "asetpts=PTS-STARTPTS", "setpts=PTS-STARTPTS"))
@@ -175,74 +207,221 @@ Namespace Core
 
             ' ---------------- Βίντεο ----------------
             Dim vOut = ""
+            Dim uidN = 0
+            Dim nextUid = Function() As String
+                              uidN += 1
+                              Return uidN.ToString(CultureInfo.InvariantCulture)
+                          End Function
             If wantVideo Then
                 fc.Add(String.Format(CultureInfo.InvariantCulture, "color=c=black:s={0}x{1}:r={2}:d={3},format={4}[b0]", W, H, F(fps), F(re - rs + 0.1), alphaFmt))
                 Dim cur = "[b0]"
-                Dim n = 0
+                Dim overlayOnto = Sub(lbl As String)
+                                      Dim nextLbl = "[b" & nextUid() & "]"
+                                      fc.Add(cur & lbl & "overlay=eof_action=pass:format=auto" & nextLbl)
+                                      cur = nextLbl
+                                  End Sub
+                Dim trans = TimelineOps.Transitions(p)
+                Dim outgoing As New Dictionary(Of TimelineClip, TimelineOps.TransitionInfo)
+                For Each kv In trans
+                    If Not outgoing.ContainsKey(kv.Value.A) Then outgoing(kv.Value.A) = kv.Value
+                Next
                 For Each t In p.TracksOf(TrackKind.Video).Where(Function(x) Not x.Hidden)
-                    For Each c In t.Clips.Where(inRange).OrderBy(Function(x) x.Start)
-                        Dim skip = skipFor(c)
-                        Dim k = addInput(c, skip)
-                        Dim chain As New List(Of String)
-                        If c.Crop.IsSet Then chain.Add(c.Crop.ToFilter())
-                        Select Case ((c.Rotate Mod 360) + 360) Mod 360
-                            Case 90 : chain.Add("transpose=clock")
-                            Case 180 : chain.Add("hflip") : chain.Add("vflip")
-                            Case 270 : chain.Add("transpose=cclock")
-                        End Select
-                        If c.FlipH Then chain.Add("hflip")
-                        If c.FlipV Then chain.Add("vflip")
-                        chain.Add("setpts=PTS-STARTPTS")
-                        If Math.Abs(c.Speed - 1) > 0.001 Then chain.Add("setpts=PTS/" & F(c.Speed))
-                        chain.Add("fps=" & F(fps))
-                        chain.Add(String.Format(CultureInfo.InvariantCulture, "scale={0}:{1}:force_original_aspect_ratio=decrease", W, H))
-                        chain.Add("setsar=1")
-                        ' Κλιπ HDR σε έξοδο SDR (προεπισκόπηση, H.264, εικόνα): tone mapping για σωστά χρώματα.
-                        If c.Info IsNot Nothing AndAlso c.Info.IsHdr AndAlso Not hdrOut Then chain.Add(ConvertArgs.ToneMapFilter(c.Info))
-                        chain.Add("format=" & alphaFmt)
-                        chain.Add(String.Format(CultureInfo.InvariantCulture, "pad={0}:{1}:(ow-iw)/2:(oh-ih)/2:color=black@0", W, H))
-                        If c.FadeIn > 0.001 AndAlso skip <= 0 Then chain.Add("fade=t=in:st=0:d=" & F(c.FadeIn) & ":alpha=1")
-                        If c.FadeOut > 0.001 Then chain.Add("fade=t=out:st=" & F(Math.Max(0, c.Duration - c.FadeOut - skip)) & ":d=" & F(c.FadeOut) & ":alpha=1")
-                        chain.AddRange(place(c, skip, False))
-                        Dim src = "[" & k.ToString(CultureInfo.InvariantCulture) & ":" & If(c.StreamIndex >= 0, c.StreamIndex.ToString(CultureInfo.InvariantCulture), "v:0") & "]"
-                        Dim lbl = "[c" & n.ToString(CultureInfo.InvariantCulture) & "]"
-                        fc.Add(src & String.Join(",", chain) & lbl)
-                        Dim nextLbl = "[b" & (n + 1).ToString(CultureInfo.InvariantCulture) & "]"
-                        fc.Add(cur & lbl & "overlay=eof_action=pass:format=auto" & nextLbl)
-                        cur = nextLbl
-                        n += 1
+                    ' Επέκταση των κλιπ για τις μεταβάσεις: το A συνεχίζει ως το τέλος της, το B αρχίζει από την αρχή της.
+                    Dim extIn = Function(c As TimelineClip) As Double
+                                    Dim ti As TimelineOps.TransitionInfo = Nothing
+                                    If trans.TryGetValue(c, ti) Then Return Math.Max(0, ti.Cut - ti.Fx.Start)
+                                    Return 0
+                                End Function
+                    Dim extOut = Function(c As TimelineClip) As Double
+                                     Dim ti As TimelineOps.TransitionInfo = Nothing
+                                     If outgoing.TryGetValue(c, ti) Then Return Math.Max(0, ti.Fx.End - ti.Cut)
+                                     Return 0
+                                 End Function
+                    Dim clips = t.Clips.Where(Function(c) Not excluded(c) AndAlso c.End + extOut(c) > rs + 0.0005 AndAlso c.Start - extIn(c) < re - 0.0005).
+                                OrderBy(Function(x) x.Start).ToList()
+                    ' Ομάδες κλιπ που ενώνονται με μεταβάσεις
+                    Dim groups As New List(Of List(Of TimelineClip))
+                    For Each c In clips
+                        Dim ti As TimelineOps.TransitionInfo = Nothing
+                        If groups.Count > 0 AndAlso trans.TryGetValue(c, ti) AndAlso groups.Last().Last() Is ti.A Then
+                            groups.Last().Add(c)
+                        Else
+                            groups.Add(New List(Of TimelineClip) From {c})
+                        End If
+                    Next
+                    For Each grp In groups
+                        Dim first = grp(0)
+                        ' Η μετάβαση προς το πρώτο κλιπ δεν αποδίδεται αν το προηγούμενο δεν είναι στην ομάδα.
+                        Dim firstIn = 0.0
+                        Dim lbls As New List(Of String)
+                        Dim groupStart = 0.0
+                        For i = 0 To grp.Count - 1
+                            Dim c = grp(i)
+                            Dim eIn = If(i = 0, firstIn, extIn(c))
+                            Dim eOut = If(i < grp.Count - 1, extOut(c), 0.0)
+                            Dim effStart = c.Start - eIn
+                            ' Παράλειψη αρχής μόνο για το πρώτο κλιπ, όχι μέσα σε fade ή πριν από την πρώτη μετάβαση.
+                            Dim sk = 0.0
+                            If i = 0 Then
+                                Dim raw = rs - effStart
+                                If raw > 0 Then
+                                    sk = raw
+                                    If c.FadeOut > 0.001 Then sk = Math.Min(sk, eIn + c.Duration - c.FadeOut)
+                                    If c.FadeIn > 0.001 AndAlso sk < eIn + c.FadeIn Then sk = 0
+                                    If grp.Count > 1 Then sk = Math.Min(sk, trans(grp(1)).Fx.Start - effStart - 1 / fps)
+                                    sk = Math.Max(0, sk)
+                                End If
+                                groupStart = effStart + sk
+                            End If
+                            Dim k = addVideoInput(c, eIn, eOut, sk)
+                            Dim chain As New List(Of String)
+                            If c.Crop.IsSet Then chain.Add(c.Crop.ToFilter())
+                            Select Case ((c.Rotate Mod 360) + 360) Mod 360
+                                Case 90 : chain.Add("transpose=clock")
+                                Case 180 : chain.Add("hflip") : chain.Add("vflip")
+                                Case 270 : chain.Add("transpose=cclock")
+                            End Select
+                            If c.FlipH Then chain.Add("hflip")
+                            If c.FlipV Then chain.Add("vflip")
+                            chain.Add("setpts=PTS-STARTPTS")
+                            If Math.Abs(c.Speed - 1) > 0.001 AndAlso Not IsImage(c) Then chain.Add("setpts=PTS/" & F(c.Speed))
+                            chain.Add("fps=" & F(fps))
+                            Dim padIn = lastPad.PadIn, padOut = lastPad.PadOut
+                            If padIn > 0.001 OrElse padOut > 0.001 Then
+                                chain.Add("tpad=start_mode=clone:start_duration=" & F(padIn) & ":stop_mode=clone:stop_duration=" & F(padOut))
+                            End If
+                            If Not c.HasTransform() Then
+                                chain.Add(String.Format(CultureInfo.InvariantCulture, "scale={0}:{1}:force_original_aspect_ratio=decrease", W, H))
+                                chain.Add("setsar=1")
+                                If c.Info IsNot Nothing AndAlso c.Info.IsHdr AndAlso Not hdrOut Then chain.Add(ConvertArgs.ToneMapFilter(c.Info))
+                                chain.Add("format=" & alphaFmt)
+                                chain.Add(String.Format(CultureInfo.InvariantCulture, "pad={0}:{1}:(ow-iw)/2:(oh-ih)/2:color=black@0", W, H))
+                            Else
+                                Dim tf = TransformChain(c, W, H)
+                                chain.Add(tf.Scale)
+                                chain.Add("setsar=1")
+                                If c.Info IsNot Nothing AndAlso c.Info.IsHdr AndAlso Not hdrOut Then chain.Add(ConvertArgs.ToneMapFilter(c.Info))
+                                chain.Add("format=" & alphaFmt)
+                                chain.AddRange(tf.Others)
+                            End If
+                            If c.FadeIn > 0.001 AndAlso sk <= 0 Then chain.Add("fade=t=in:st=" & F(eIn) & ":d=" & F(c.FadeIn) & ":alpha=1")
+                            If c.FadeOut > 0.001 Then chain.Add("fade=t=out:st=" & F(Math.Max(0, eIn + c.Duration - c.FadeOut - sk)) & ":d=" & F(c.FadeOut) & ":alpha=1")
+                            Dim src = "[" & k.ToString(CultureInfo.InvariantCulture) & ":" & If(c.StreamIndex >= 0 AndAlso Not IsImage(c), c.StreamIndex.ToString(CultureInfo.InvariantCulture), "v:0") & "]"
+                            Dim lbl = "[c" & nextUid() & "]"
+                            fc.Add(src & String.Join(",", chain) & lbl)
+                            lbls.Add(lbl)
+                        Next
+                        If lbls.Count = 0 Then Continue For
+                        ' Μεταβάσεις (xfade) μέσα στην ομάδα
+                        Dim acc = lbls(0)
+                        For i = 1 To lbls.Count - 1
+                            Dim ti = trans(grp(i))
+                            Dim lbl = "[x" & nextUid() & "]"
+                            fc.Add(acc & lbls(i) & "xfade=transition=" & Effects.XfadeName(ti.Fx) & ":duration=" & F(Math.Max(0.04, ti.Fx.End - ti.Fx.Start)) &
+                                   ":offset=" & F(Math.Max(0, ti.Fx.Start - groupStart)) & lbl)
+                            acc = lbl
+                        Next
+                        Dim placed = "[g" & nextUid() & "]"
+                        fc.Add(acc & String.Join(",", place(groupStart, False)) & placed)
+                        overlayOnto(placed)
                     Next
                 Next
 
-                Dim post As New List(Of String)
-                ' Κείμενα
+                ' ---------------- Εφέ (FX1, FX2, FX3) ----------------
+                For Each ft In p.TracksOf(TrackKind.Effect).Where(Function(x) Not x.Hidden)
+                    For Each c In ft.Clips.Where(inRange).Where(Function(x) Not excluded(x)).OrderBy(Function(x) x.Start)
+                        Dim def = Effects.Find(c.Effect)
+                        If def Is Nothing OrElse def.IsTransition Then Continue For
+                        Dim s0 = Math.Max(0, c.Start - rs), e0 = Math.Min(re - rs + 0.1, c.End - rs)
+                        If c.Effect = "reverse" Then e0 = Math.Min(e0, s0 + Effects.MaxReverseSeconds)
+                        If e0 - s0 < 0.01 Then Continue For
+                        Dim u = nextUid()
+                        fc.Add(cur & "split=2[fm" & u & "][fx" & u & "]")
+                        Dim rx = 0, ry = 0, fw = W, fh = H
+                        Dim pre As New List(Of String)
+                        Select Case c.Effect
+                            Case "freeze"
+                                pre.Add("trim=start=" & F(s0) & ":end=" & F(s0 + 1.5 / fps))
+                                pre.Add("tpad=stop_mode=clone:stop_duration=" & F(e0 - s0))
+                                pre.Add("trim=end=" & F(e0))
+                            Case "reverse"
+                                pre.Add("trim=start=" & F(s0) & ":end=" & F(e0))
+                                pre.Add("setpts=PTS-STARTPTS")
+                                pre.Add("reverse")
+                                pre.Add("setpts=PTS+" & F(s0) & "/TB")
+                            Case Else
+                                pre.Add("trim=start=" & F(s0) & ":end=" & F(e0))
+                        End Select
+                        If def.HasRegion Then
+                            Dim rg = Effects.RegionPixels(c, W, H)
+                            rx = rg.X : ry = rg.Y : fw = rg.Width : fh = rg.Height
+                            pre.Add(String.Format(CultureInfo.InvariantCulture, "crop={0}:{1}:{2}:{3}", fw, fh, rx, ry))
+                        End If
+                        ' Τα φίλτρα χρώματος δουλεύουν χωρίς κανάλι διαφάνειας.
+                        pre.Add(If(hdrOut, "format=yuv420p10le", "format=yuv420p"))
+                        fc.Add("[fx" & u & "]" & String.Join(",", pre) & "[fp" & u & "]")
+                        fc.AddRange(Effects.Build(c, "[fp" & u & "]", "[fe" & u & "]", u, fw, fh, fps, s0, e0 - s0, H / 1080.0, c.LutPath))
+                        Dim post As New List(Of String) From {"format=" & alphaFmt}
+                        If def.AmountIsOpacity AndAlso c.Amount < 0.999 Then post.Add("lutyuv=a='val*" & F(Math.Max(0, c.Amount)) & "'")
+                        Dim fiSt = c.Start - rs, foSt = c.End - c.FadeOut - rs
+                        Dim needIn = c.FadeIn > 0.001, needOut = c.FadeOut > 0.001
+                        If (Not needIn OrElse fiSt >= 0) AndAlso (Not needOut OrElse foSt >= 0) Then
+                            If needIn Then post.Add("fade=t=in:st=" & F(fiSt) & ":d=" & F(c.FadeIn) & ":alpha=1")
+                            If needOut Then post.Add("fade=t=out:st=" & F(foSt) & ":d=" & F(c.FadeOut) & ":alpha=1")
+                        Else
+                            ' Η απόδοση αρχίζει μέσα σε fade: διαφάνεια με έκφραση χρόνου.
+                            Dim ramp = "clip(min((T-(" & F(fiSt) & "))/" & F(Math.Max(0.001, c.FadeIn)) & ",(" & F(c.End - rs) & "-T)/" & F(Math.Max(0.001, c.FadeOut)) & "),0,1)"
+                            post.Add("geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*" & ramp & "'")
+                        End If
+                        fc.Add("[fe" & u & "]" & String.Join(",", post) & "[fa" & u & "]")
+                        Dim nextLbl = "[b" & nextUid() & "]"
+                        fc.Add(String.Format(CultureInfo.InvariantCulture, "[fm{0}][fa{0}]overlay=x={1}:y={2}:eof_action=pass:format=auto{3}", u, rx, ry, nextLbl))
+                        cur = nextLbl
+                    Next
+                Next
+
+                ' ---------------- Κείμενα ----------------
                 Dim textTrack = p.TracksOf(TrackKind.Text).FirstOrDefault()
                 If textTrack IsNot Nothing AndAlso Not textTrack.Hidden Then
                     Dim font = If(opt.FontFile <> "", opt.FontFile, DefaultFont())
-                    For Each c In textTrack.Clips.Where(inRange).Where(Function(x) Not String.IsNullOrWhiteSpace(x.Text)).OrderBy(Function(x) x.Start)
-                        Dim dir = If(opt.TempDir <> "", opt.TempDir, Path.GetTempPath())
+                    Dim dir = If(opt.TempDir <> "", opt.TempDir, Path.GetTempPath())
+                    For Each c In textTrack.Clips.Where(inRange).Where(Function(x) Not excluded(x) AndAlso Not String.IsNullOrWhiteSpace(x.Text)).OrderBy(Function(x) x.Start)
                         Directory.CreateDirectory(dir)
-                        Dim tf = Path.Combine(dir, "text_" & c.Id & ".txt")
-                        File.WriteAllText(tf, c.Text.Replace(vbCrLf, vbLf), New UTF8Encoding(False))
-                        post.Add(DrawText(c, font, tf, scaleText, rs))
+                        Dim pieces = TextPieces(c, dir)
+                        Dim rotated = Math.Abs(c.Angle) > 0.01
+                        Dim draws = pieces.Select(Function(pc) DrawText(c, font, pc.File, scaleText, rs, pc.From, pc.Until, rotated)).ToList()
+                        Dim nextLbl = "[b" & nextUid() & "]"
+                        If Not rotated Then
+                            fc.Add(cur & String.Join(",", draws) & nextLbl)
+                        Else
+                            ' Περιστροφή: το κείμενο σε διάφανο καμβά, περιστροφή και τοποθέτηση.
+                            Dim u = nextUid()
+                            fc.Add(String.Format(CultureInfo.InvariantCulture, "color=c=black@0:s={0}x{1}:r={2}:d={3},format=yuva420p,", W, H, F(fps), F(re - rs + 0.1)) &
+                                   String.Join(",", draws) & ",rotate=" & F(c.Angle * Math.PI / 180) & ":c=none[tl" & u & "]")
+                            Dim ox = CInt(Math.Round(c.PosX * W - W / 2.0)), oy = CInt(Math.Round(c.PosY * H - H / 2.0))
+                            fc.Add(String.Format(CultureInfo.InvariantCulture, "{0}[tl{1}]overlay=x={2}:y={3}:eof_action=pass:format=auto{4}", cur, u, ox, oy, nextLbl))
+                        End If
+                        cur = nextLbl
                     Next
                 End If
+
+                Dim post2 As New List(Of String)
                 If p.SubtitlePath <> "" AndAlso p.BurnSubtitles Then
                     ' Οι υπότιτλοι έχουν τους χρόνους της γραμμής: προσωρινή μετατόπιση κατά rs.
-                    If rs > 0 Then post.Add("setpts=PTS+" & F(rs) & "/TB")
-                    post.Add("subtitles=filename=" & FilterPath(p.SubtitlePath))
-                    If rs > 0 Then post.Add("setpts=PTS-" & F(rs) & "/TB")
+                    If rs > 0 Then post2.Add("setpts=PTS+" & F(rs) & "/TB")
+                    post2.Add("subtitles=filename=" & FilterPath(p.SubtitlePath))
+                    If rs > 0 Then post2.Add("setpts=PTS-" & F(rs) & "/TB")
                 End If
-                post.Add(If(hdrOut, "format=yuv420p10le", "format=yuv420p"))
+                post2.Add(If(hdrOut, "format=yuv420p10le", "format=yuv420p"))
                 If Not opt.Preview AndAlso Not frameMode Then
                     Dim q = preset.Clone()
                     q.Deinterlace = DeinterlaceMode.Off
                     q.Fps = 0
-                    post.AddRange(ConvertArgs.VideoFilters(New MediaInfo With {.Width = W, .Height = H}, q, ""))
+                    post2.AddRange(ConvertArgs.VideoFilters(New MediaInfo With {.Width = W, .Height = H}, q, ""))
                 End If
-                post.Add("trim=start=0:end=" & F(re - rs))
-                post.Add("setpts=PTS-STARTPTS")
-                fc.Add(cur & String.Join(",", post) & "[vout]")
+                post2.Add("trim=start=" & F(lead) & ":end=" & F(outEnd - rs))
+                post2.Add("setpts=PTS-STARTPTS")
+                fc.Add(cur & String.Join(",", post2) & "[vout]")
                 vOut = "[vout]"
             End If
 
@@ -263,7 +442,7 @@ Namespace Core
                     chain.Add("aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo")
                     If c.FadeIn > 0.001 AndAlso skip <= 0 Then chain.Add("afade=t=in:st=0:d=" & F(c.FadeIn))
                     If c.FadeOut > 0.001 Then chain.Add("afade=t=out:st=" & F(Math.Max(0, c.Duration - c.FadeOut - skip)) & ":d=" & F(c.FadeOut))
-                    chain.AddRange(place(c, skip, True))
+                    chain.AddRange(place(c.Start + skip, True))
                     Dim src = "[" & k.ToString(CultureInfo.InvariantCulture) & ":" & If(c.StreamIndex >= 0, c.StreamIndex.ToString(CultureInfo.InvariantCulture), "a:0") & "]"
                     Dim lbl = "[a" & n.ToString(CultureInfo.InvariantCulture) & "]"
                     fc.Add(src & String.Join(",", chain) & lbl)
@@ -271,14 +450,14 @@ Namespace Core
                     n += 1
                 Next
                 fc.Add(mixIn.ToString() & "amix=inputs=" & (n + 1).ToString(CultureInfo.InvariantCulture) & ":duration=first:dropout_transition=0:normalize=0," &
-                       "atrim=start=0:end=" & F(re - rs) & ",asetpts=PTS-STARTPTS[aout]")
+                       "atrim=start=" & F(lead) & ":end=" & F(outEnd - rs) & ",asetpts=PTS-STARTPTS[aout]")
                 aOut = "[aout]"
             End If
 
             ' Υπότιτλοι ως ξεχωριστό track
             Dim subInput = -1
             If wantVideo AndAlso Not frameMode AndAlso Not opt.Preview AndAlso p.SubtitlePath <> "" AndAlso Not p.BurnSubtitles Then
-                If rs > 0 Then a.AddRange({"-itsoffset", "-" & F(rs)})
+                If outStart > 0 Then a.AddRange({"-itsoffset", "-" & F(outStart)})
                 a.AddRange({"-i", p.SubtitlePath})
                 subInput = inputIndex : inputIndex += 1
             End If
@@ -317,7 +496,7 @@ Namespace Core
                     r.Encoder = Encoders.EncoderName(preset.VideoCodec, hw)
                     Dim target = 0
                     If preset.TargetSizeMB > 0 Then
-                        target = ConvertArgs.TargetVideoKbps(preset.TargetSizeMB, re - rs, If(wantAudio, preset.AudioBitrateKbps, 0))
+                        target = ConvertArgs.TargetVideoKbps(preset.TargetSizeMB, outEnd - outStart, If(wantAudio, preset.AudioBitrateKbps, 0))
                         If target <= ConvertArgs.MinTargetKbps Then r.Notes.Add("note.target.toolong")
                     End If
                     If hdrOut Then
@@ -348,24 +527,104 @@ Namespace Core
                 End If
             End If
             If Not wantAudio Then a.Add("-an")
-            a.AddRange({"-t", F(re - rs), "-map_chapters", "-1", "-map_metadata", "-1"})
+            a.AddRange({"-t", F(outEnd - outStart), "-map_chapters", "-1", "-map_metadata", "-1"})
             If (container = "mp4" OrElse container = "mov" OrElse container = "m4a") AndAlso (opt.Preview OrElse preset.WebOptimized) Then a.AddRange({"-movflags", "+faststart"})
             a.AddRange({"-max_muxing_queue_size", "4096", outputPath})
             Return r
         End Function
 
-        Private Function DrawText(c As TimelineClip, font As String, textFile As String, scale As Double, origin As Double) As String
+        Private Function IsImage(c As TimelineClip) As Boolean
+            Return c.Info IsNot Nothing AndAlso c.Info.IsImage
+        End Function
+
+        Private Function Even(v As Double) As Integer
+            Return CInt(Math.Round(v / 2)) * 2
+        End Function
+
+        ''' <summary>Μέγεθος, περιστροφή και θέση ενός κλιπ με αλλαγμένη θέση/μέγεθος, ως εικόνα όλου του καμβά.</summary>
+        Private Function TransformChain(c As TimelineClip, w As Integer, h As Integer) As (Scale As String, Others As List(Of String))
+            Dim box = TimelineOps.VideoBox(c, w, h)
+            Dim scale = String.Format(CultureInfo.InvariantCulture, "scale={0}:{1}", box.W, box.H)
+            Dim rest As New List(Of String)
+            Dim bw = box.W, bh = box.H
+            If Math.Abs(box.Angle) > 0.01 Then
+                Dim rad = box.Angle * Math.PI / 180
+                bw = Math.Max(2, Even(Math.Abs(box.W * Math.Cos(rad)) + Math.Abs(box.H * Math.Sin(rad)) + 1))
+                bh = Math.Max(2, Even(Math.Abs(box.W * Math.Sin(rad)) + Math.Abs(box.H * Math.Cos(rad)) + 1))
+                rest.Add(String.Format(CultureInfo.InvariantCulture, "rotate={0}:ow={1}:oh={2}:c=none", F(rad), bw, bh))
+            End If
+            Dim left = Even(box.CX - bw / 2.0), top = Even(box.CY - bh / 2.0)
+            Dim cl = Math.Max(0, -left), ct = Math.Max(0, -top)
+            Dim cr = Math.Max(0, left + bw - w), cb = Math.Max(0, top + bh - h)
+            Dim vw = bw - cl - cr, vh = bh - ct - cb
+            vw -= vw Mod 2 : vh -= vh Mod 2
+            If vw < 2 OrElse vh < 2 Then
+                ' Εντελώς έξω από τον καμβά: διάφανο.
+                rest.Add("crop=2:2:0:0")
+                rest.Add("lutyuv=a=0")
+                rest.Add(String.Format(CultureInfo.InvariantCulture, "pad={0}:{1}:0:0:color=black@0", w, h))
+                Return (scale, rest)
+            End If
+            If cl > 0 OrElse ct > 0 OrElse vw < bw OrElse vh < bh Then rest.Add(String.Format(CultureInfo.InvariantCulture, "crop={0}:{1}:{2}:{3}", vw, vh, cl, ct))
+            rest.Add(String.Format(CultureInfo.InvariantCulture, "pad={0}:{1}:{2}:{3}:color=black@0", w, h, Math.Max(0, left), Math.Max(0, top)))
+            Return (scale, rest)
+        End Function
+
+        ''' <summary>Τα αρχεία κειμένου ενός τίτλου. Για τη γραφομηχανή: ένα ανά βήμα, με το διάστημα που φαίνεται.</summary>
+        Private Function TextPieces(c As TimelineClip, dir As String) As List(Of (File As String, From As Double, Until As Double))
+            Dim full = c.Text.Replace(vbCrLf, vbLf)
+            Dim list As New List(Of (File As String, From As Double, Until As Double))
+            If c.Animation <> TextAnimation.Typewriter OrElse full.Length < 2 Then
+                Dim tf = Path.Combine(dir, "text_" & c.Id & ".txt")
+                File.WriteAllText(tf, full, New UTF8Encoding(False))
+                list.Add((tf, -1, -1))
+                Return list
+            End If
+            Dim chars = full.Length
+            Dim reveal = Math.Min(c.Duration * 0.6, Math.Max(0.3, chars * 0.06))
+            Dim steps = Math.Min(chars, 40)
+            For i = 1 To steps
+                Dim n = CInt(Math.Ceiling(chars * i / CDbl(steps)))
+                If n < chars AndAlso Char.IsHighSurrogate(full(n - 1)) Then n += 1
+                Dim part = full.Substring(0, n)
+                Dim tf = Path.Combine(dir, "text_" & c.Id & "_" & i.ToString(CultureInfo.InvariantCulture) & ".txt")
+                File.WriteAllText(tf, part, New UTF8Encoding(False))
+                list.Add((tf, c.Start + reveal * (i - 1) / steps, If(i = steps, c.End, c.Start + reveal * i / steps)))
+            Next
+            Return list
+        End Function
+
+        Private Function DrawText(c As TimelineClip, font As String, textFile As String, scale As Double, origin As Double,
+                                  fromT As Double, untilT As Double, layer As Boolean) As String
             Dim size = Math.Max(8, CInt(Math.Round(c.FontSize * scale)))
+            Dim x = "(w-text_w)/2"
             Dim y As String
-            Select Case c.Position
-                Case TextPosition.Top : y = "h*0.07"
-                Case TextPosition.Center : y = "(h-text_h)/2"
-                Case Else : y = "h-text_h-h*0.08"
-            End Select
+            If layer Then
+                y = "(h-text_h)/2"
+            Else
+                Select Case c.Position
+                    Case TextPosition.Top : y = "h*0.07"
+                    Case TextPosition.Center : y = "(h-text_h)/2"
+                    Case TextPosition.Custom
+                        x = "w*" & F(c.PosX) & "-text_w/2"
+                        y = "h*" & F(c.PosY) & "-text_h/2"
+                    Case Else : y = "h-text_h-h*0.08"
+                End Select
+            End If
             Dim s = F(c.Start - origin), e = F(c.End - origin)
+            Dim ps = If(fromT >= 0, F(fromT - origin), s), pe = If(untilT >= 0, F(untilT - origin), e)
             ' Διαφάνεια για fade-in/out: min(1, (t-αρχή)/fadeIn, (τέλος-t)/fadeOut)
             Dim fi = F(Math.Max(0.001, c.FadeIn)), fo = F(Math.Max(0.001, c.FadeOut))
-            Dim alpha = "max(0,min(1,min((t-" & s & ")/" & fi & ",(" & e & "-t)/" & fo & ")))"
+            Dim alpha = "min((t-" & s & ")/" & fi & ",(" & e & "-t)/" & fo & ")"
+            Select Case c.Animation
+                Case TextAnimation.SlideIn
+                    x = "(" & x & ")-w*0.35*pow(1-min(1,(t-" & s & ")/0.6),3)"
+                    alpha = "min(" & alpha & ",(t-" & s & ")/0.35)"
+                Case TextAnimation.Pop
+                    y = "(" & y & ")-h*0.05*exp(-6*(t-" & s & "))*cos(15*(t-" & s & "))"
+                    alpha = "min(" & alpha & ",(t-" & s & ")/0.12)"
+            End Select
+            alpha = "max(0,min(1," & alpha & "))"
             Dim color = If(String.IsNullOrWhiteSpace(c.Color), "white", c.Color.Replace("#", "0x"))
             Dim parts As New List(Of String)
             If font <> "" Then parts.Add("fontfile=" & FilterPath(font))
@@ -373,8 +632,8 @@ Namespace Core
             parts.Add("fontsize=" & size.ToString(CultureInfo.InvariantCulture))
             parts.Add("fontcolor=" & color)
             parts.Add("line_spacing=" & CInt(size * 0.2).ToString(CultureInfo.InvariantCulture))
-            parts.Add("x=(w-text_w)/2")
-            parts.Add("y=" & y)
+            parts.Add("x='" & x & "'")
+            parts.Add("y='" & y & "'")
             If c.Box Then
                 parts.Add("box=1")
                 parts.Add("boxcolor=black@0.55")
@@ -383,7 +642,7 @@ Namespace Core
             parts.Add("shadowcolor=black@0.6")
             parts.Add("shadowx=2")
             parts.Add("shadowy=2")
-            parts.Add("enable='between(t," & s & "," & e & ")'")
+            parts.Add("enable='between(t," & ps & "," & pe & ")'")
             parts.Add("alpha='" & alpha & "'")
             Return "drawtext=" & String.Join(":", parts)
         End Function

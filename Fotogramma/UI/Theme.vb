@@ -113,6 +113,10 @@ Namespace UI
                 Case TypeOf c Is ListView
                     c.BackColor = Surface : c.ForeColor = Fore
                     DarkScrollbars(c)
+                Case TypeOf c Is TreeView
+                    c.BackColor = Surface : c.ForeColor = Fore
+                    DirectCast(c, TreeView).LineColor = Border
+                    DarkScrollbars(c)
                 Case TypeOf c Is GroupBox
                     c.BackColor = Back : c.ForeColor = Highlight
                     For Each child As Control In c.Controls

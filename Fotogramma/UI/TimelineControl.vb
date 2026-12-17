@@ -34,6 +34,11 @@ Namespace UI
         Public Event ClipMenuRequested As EventHandler(Of Point)
         Public Event HeaderMenuRequested As EventHandler(Of (Track As Track, Location As Point))
         Public Event FilesDropped As EventHandler(Of (Paths As String(), Time As Double, Track As Track))
+        ''' <summary>Ένα εφέ από τη λίστα FX έπεσε στη γραμμή χρόνου.</summary>
+        Public Event EffectDropped As EventHandler(Of (Id As String, Time As Double, Track As Track))
+        ''' <summary>Μορφή δεδομένων για το σύρσιμο εφέ από τη λίστα FX.</summary>
+        Public Const FxFormat As String = "FotogrammaFx"
+        Private _transitions As Dictionary(Of TimelineClip, TimelineOps.TransitionInfo)
 
         Private Enum DragMode
             None
@@ -193,17 +198,20 @@ Namespace UI
 
         Private Shared Function RowHeight(t As Track) As Integer
             Select Case t.Kind
-                Case TrackKind.Text : Return 32
+                Case TrackKind.Text, TrackKind.Effect : Return 32
                 Case TrackKind.Video : Return 64
                 Case Else : Return 52
             End Select
         End Function
 
-        ''' <summary>Σειρά εμφάνισης: T, V3, V2, V1, A1, A2, A3.</summary>
+        ''' <summary>Σειρά εμφάνισης: T, FX3, FX2, FX1, V3, V2, V1, A1, A2, A3.</summary>
         Public Function OrderedTracks() As List(Of Track)
             Dim list As New List(Of Track)
             If _project Is Nothing Then Return list
             list.AddRange(_project.TracksOf(TrackKind.Text))
+            Dim fx = _project.TracksOf(TrackKind.Effect)
+            fx.Reverse()
+            list.AddRange(fx)
             Dim v = _project.TracksOf(TrackKind.Video)
             v.Reverse()
             list.AddRange(v)
@@ -256,6 +264,7 @@ Namespace UI
             Select Case k
                 Case TrackKind.Video : Return Color.FromArgb(59, 110, 168)
                 Case TrackKind.Audio : Return Color.FromArgb(46, 139, 87)
+                Case TrackKind.Effect : Return Color.FromArgb(32, 146, 150)
                 Case Else : Return Color.FromArgb(138, 92, 199)
             End Select
         End Function
@@ -286,6 +295,7 @@ Namespace UI
             End If
 
             ' Κλιπ
+            _transitions = TimelineOps.Transitions(_project)
             Dim oldClip = g.Clip
             g.SetClip(New Rectangle(HeaderW, RulerH, TracksWidth, Height - RulerH - hbar.Height))
             For Each r In rows
@@ -413,7 +423,7 @@ Namespace UI
             Using f As New Font(Font.FontFamily, Font.Size + 1, FontStyle.Bold)
                 TextRenderer.DrawText(g, name, f, New Rectangle(r.Left + 12, r.Top, 40, r.Height), Theme.Fore, TextFormatFlags.VerticalCenter Or TextFormatFlags.Left)
             End Using
-            Dim kindGlyph = If(t.Kind = TrackKind.Video, Icons.Video, If(t.Kind = TrackKind.Audio, Icons.Music, Icons.Font))
+            Dim kindGlyph = If(t.Kind = TrackKind.Video, Icons.Video, If(t.Kind = TrackKind.Audio, Icons.Music, If(t.Kind = TrackKind.Effect, Icons.Filter, Icons.Font)))
             Icons.Draw(g, kindGlyph, New RectangleF(r.Left + 46, r.Top, 20, r.Height), Theme.Muted, 13)
             Dim toggle = ToggleRect(r)
             Dim off = If(t.Kind = TrackKind.Audio, t.Muted, t.Hidden)
@@ -436,9 +446,13 @@ Namespace UI
             Dim linkedSel = Not selected AndAlso c.LinkId <> "" AndAlso Selection.Any(Function(s) s.LinkId = c.LinkId)
             Dim baseCol = KindColor(c.Kind)
             Dim dim_ = t.Hidden OrElse t.Muted
-            Dim missing = c.Kind <> TrackKind.Text AndAlso c.Info Is Nothing
+            Dim missing = c.HasSource AndAlso c.Info Is Nothing
+            Dim isTrans = c.Kind = TrackKind.Effect AndAlso Effects.IsTransition(c)
+            ' Μετάβαση χωρίς σημείο κοπής από κάτω: σκούρα (δεν κάνει τίποτα)
+            Dim orphan = isTrans AndAlso _transitions IsNot Nothing AndAlso Not _transitions.Values.Any(Function(x) x.Fx Is c)
             If missing Then baseCol = Color.FromArgb(150, 60, 60)
-            Dim fill = If(dim_, Color.FromArgb(90, baseCol), Color.FromArgb(If(Theme.Dark, 200, 220), baseCol))
+            If isTrans Then baseCol = Color.FromArgb(170, 110, 40)
+            Dim fill = If(dim_ OrElse orphan, Color.FromArgb(90, baseCol), Color.FromArgb(If(Theme.Dark, 200, 220), baseCol))
             Dim rf As New RectangleF(r.X + 0.5F, r.Y + 0.5F, r.Width - 1, r.Height - 1)
             Using path = IconButton.RoundRect(rf, 4)
                 Using b As New SolidBrush(fill)
@@ -452,6 +466,13 @@ Namespace UI
                     DrawThumbs(g, c, body)
                 ElseIf c.Kind = TrackKind.Audio AndAlso Cache IsNot Nothing Then
                     DrawWave(g, c, body)
+                End If
+                ' Μετάβαση: σχήμα «Χ» από άκρη σε άκρη
+                If isTrans Then
+                    Using p As New Pen(Color.FromArgb(150, 255, 255, 255), 1.5F)
+                        g.DrawLine(p, r.X, r.Y + 17, r.Right, r.Bottom)
+                        g.DrawLine(p, r.X, r.Bottom, r.Right, r.Y + 17)
+                    End Using
                 End If
                 ' Fades (διαγώνιες σκιές)
                 If c.FadeIn > 0.001 Then
@@ -487,7 +508,7 @@ Namespace UI
                 End Using
             End Using
             ' Λαβές fade όταν το ποντίκι είναι πάνω στο κλιπ
-            If c Is _hoverClip OrElse selected Then
+            If (c Is _hoverClip OrElse selected) AndAlso Not isTrans Then
                 For Each hx In {r.X + CInt(c.FadeIn * _pps), r.Right - CInt(c.FadeOut * _pps)}
                     Dim hr As New Rectangle(hx - 5, r.Y + 1, 10, 10)
                     Using b As New SolidBrush(Color.White), p As New Pen(Color.FromArgb(60, 60, 60))
@@ -601,9 +622,10 @@ Namespace UI
             If e.Button <> MouseButtons.Left Then Return
             _primary = c
             Dim fadeInX = cr.X + CInt(c.FadeIn * _pps), fadeOutX = cr.Right - CInt(c.FadeOut * _pps)
-            If e.Y <= cr.Y + 12 AndAlso Math.Abs(e.X - fadeInX) <= 6 AndAlso cr.Width > 24 Then
+            Dim fadeOk = cr.Width > 24 AndAlso Not Effects.IsTransition(c)
+            If e.Y <= cr.Y + 12 AndAlso Math.Abs(e.X - fadeInX) <= 6 AndAlso fadeOk Then
                 _mode = DragMode.FadeIn
-            ElseIf e.Y <= cr.Y + 12 AndAlso Math.Abs(e.X - fadeOutX) <= 6 AndAlso cr.Width > 24 Then
+            ElseIf e.Y <= cr.Y + 12 AndAlso Math.Abs(e.X - fadeOutX) <= 6 AndAlso fadeOk Then
                 _mode = DragMode.FadeOut
             ElseIf e.X <= cr.X + EdgeW Then
                 _mode = DragMode.TrimLeft
@@ -770,7 +792,7 @@ Namespace UI
 
         Protected Overrides Sub OnDragOver(e As DragEventArgs)
             MyBase.OnDragOver(e)
-            If e.Data IsNot Nothing AndAlso e.Data.GetDataPresent(DataFormats.FileDrop) Then
+            If e.Data IsNot Nothing AndAlso (e.Data.GetDataPresent(DataFormats.FileDrop) OrElse e.Data.GetDataPresent(FxFormat)) Then
                 e.Effect = DragDropEffects.Copy
                 Dim p = PointToClient(New Point(e.X, e.Y))
                 Dim t = XToTime(p.X)
@@ -792,6 +814,11 @@ Namespace UI
             Dim t = If(_dropTime >= 0, _dropTime, XToTime(p.X))
             _dropTime = -1
             Invalidate()
+            Dim fxId = TryCast(e.Data?.GetData(FxFormat), String)
+            If Not String.IsNullOrEmpty(fxId) Then
+                RaiseEvent EffectDropped(Me, (fxId, t, TrackAt(p.Y)))
+                Return
+            End If
             If files IsNot Nothing AndAlso files.Length > 0 Then RaiseEvent FilesDropped(Me, (files, t, TrackAt(p.Y)))
         End Sub
 

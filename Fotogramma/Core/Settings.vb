@@ -159,6 +159,18 @@ Namespace Core
             ".mp4", ".mkv", ".mov", ".avi", ".wmv", ".webm", ".m4v", ".mpg", ".mpeg", ".ts", ".m2ts", ".mts", ".flv", ".3gp", ".vob", ".ogv", ".mxf"}
         Public ReadOnly AudioExtensions As String() = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma", ".ac3"}
 
+        Public ReadOnly ImageExtensions As String() = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
+
+        ''' <summary>Εικόνα (στον Editor μένει στην οθόνη όσο θέλουμε).</summary>
+        Public Function IsImageFile(path As String) As Boolean
+            Return ImageExtensions.Contains(IO.Path.GetExtension(path).ToLowerInvariant())
+        End Function
+
+        ''' <summary>Αρχείο που δέχεται ο Editor: βίντεο, ήχος ή εικόνα.</summary>
+        Public Function IsEditorFile(path As String) As Boolean
+            Return IsMediaFile(path) OrElse IsImageFile(path)
+        End Function
+
         Public Function IsMediaFile(path As String) As Boolean
             Dim e = IO.Path.GetExtension(path).ToLowerInvariant()
             Return VideoExtensions.Contains(e) OrElse AudioExtensions.Contains(e)

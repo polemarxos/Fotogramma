@@ -18,6 +18,7 @@ Namespace UI
 
         Private ReadOnly _thumbs As New Dictionary(Of String, Thumbs)(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _waves As New Dictionary(Of String, Single())(StringComparer.OrdinalIgnoreCase)
+        Private ReadOnly _posters As New Dictionary(Of String, Image)(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _pending As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _gate As New SemaphoreSlim(2)
         Private ReadOnly _cts As New CancellationTokenSource()
@@ -30,6 +31,14 @@ Namespace UI
             SyncLock _thumbs
                 Dim t As Thumbs = Nothing
                 Return If(_thumbs.TryGetValue(path, t), t, Nothing)
+            End SyncLock
+        End Function
+
+        ''' <summary>Μία μεγαλύτερη μικρογραφία για τη βιβλιοθήκη.</summary>
+        Public Function GetPoster(path As String) As Image
+            SyncLock _posters
+                Dim i As Image = Nothing
+                Return If(_posters.TryGetValue(path, i), i, Nothing)
             End SyncLock
         End Function
 
@@ -50,7 +59,11 @@ Namespace UI
             Task.Run(Async Function()
                          Await _gate.WaitAsync(ct)
                          Try
-                             If info.HasVideo Then Await LoadThumbsAsync(info, ct)
+                             If info.HasVideo Then
+                                 Await LoadPosterAsync(info, ct)
+                                 RaiseEvent Updated(Me, EventArgs.Empty)
+                                 Await LoadThumbsAsync(info, ct)
+                             End If
                              If info.HasAudio Then Await LoadWaveAsync(info, ct)
                          Catch
                          Finally
@@ -59,6 +72,24 @@ Namespace UI
                          RaiseEvent Updated(Me, EventArgs.Empty)
                      End Function)
         End Sub
+
+        Private Async Function LoadPosterAsync(info As MediaInfo, ct As CancellationToken) As Task
+            Dim args As New List(Of String) From {"-hide_banner", "-nostdin", "-loglevel", "error"}
+            If Not info.IsImage AndAlso info.Duration > 2 Then args.AddRange({"-ss", (info.Duration * 0.1).ToString("0.###", Globalization.CultureInfo.InvariantCulture)})
+            args.AddRange({"-i", info.Path, "-frames:v", "1", "-vf", "scale=240:-2", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "-"})
+            Try
+                Dim bytes = Await FfmpegRunner.CaptureBytesAsync(AppState.Tools.FfmpegPath, args, ct, 60000)
+                Using ms As New MemoryStream(bytes), img = Image.FromStream(ms)
+                    Dim bmp As New Bitmap(img)
+                    SyncLock _posters
+                        _posters(info.Path) = bmp
+                    End SyncLock
+                End Using
+            Catch ex As OperationCanceledException
+                Throw
+            Catch
+            End Try
+        End Function
 
         Private Async Function LoadThumbsAsync(info As MediaInfo, ct As CancellationToken) As Task
             Dim count = 60
@@ -151,6 +182,12 @@ Namespace UI
                     Next
                 Next
                 _thumbs.Clear()
+            End SyncLock
+            SyncLock _posters
+                For Each i In _posters.Values
+                    i.Dispose()
+                Next
+                _posters.Clear()
             End SyncLock
         End Sub
     End Class

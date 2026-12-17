@@ -52,6 +52,7 @@ Namespace UI
                         Case TrackKind.Video : BuildVideo(c)
                         Case TrackKind.Audio : BuildAudio(c)
                         Case TrackKind.Text : BuildText(c)
+                        Case TrackKind.Effect : BuildEffect(c)
                     End Select
                 End If
             End If
@@ -229,10 +230,21 @@ Namespace UI
         Private Sub BuildVideo(c As TimelineClip)
             Dim inf = c.Info
             Dim sub_ = If(inf Is Nothing, Loc.L("ins.missing"),
-                          inf.DisplayWidth.ToString() & "×" & inf.DisplayHeight.ToString() & " · " & inf.VideoCodec & " · " & inf.Fps.ToString("0.##") & " fps" & If(inf.IsHdr, " · " & inf.HdrLabel, ""))
+                          If(inf.IsImage, Loc.L("ins.image") & " · " & inf.Width.ToString() & "×" & inf.Height.ToString(),
+                          inf.DisplayWidth.ToString() & "×" & inf.DisplayHeight.ToString() & " · " & inf.VideoCodec & " · " & inf.Fps.ToString("0.##") & " fps" & If(inf.IsHdr, " · " & inf.HdrLabel, "")))
             Header(c.Name, sub_, Icons.Video)
             Dim linkedAudio = _project.Linked(c).FirstOrDefault(Function(x) x.Kind = TrackKind.Audio)
-            Section(Loc.L("ins.timing.title"), (Nothing, Lbl(TimingText(c))), (Loc.L("ed.speed"), SpeedCombo(c, True)))
+            If inf IsNot Nothing AndAlso inf.IsImage Then
+                Dim dur = Seconds(c.Duration, 3600, "dur" & c.Id, Sub(v)
+                                                                      c.SourceIn = 0
+                                                                      c.SourceOut = Math.Max(TimelineOps.MinClipLength, v)
+                                                                  End Sub)
+                dur.Minimum = 0.1D
+                Section(Loc.L("ins.timing.title"), (Nothing, Lbl(TimingText(c))), (Loc.L("ins.duration"), Flow(dur, Lbl("s", True))))
+            Else
+                Section(Loc.L("ins.timing.title"), (Nothing, Lbl(TimingText(c))), (Loc.L("ed.speed"), SpeedCombo(c, True)))
+            End If
+            Section(Loc.L("ins.transform"), TransformRows(c, False).ToArray())
 
             Dim rot = Combo(150)
             rot.Items.AddRange({New Item(Of Integer)(Loc.L("ed.rot.0"), 0), New Item(Of Integer)(Loc.L("ed.rot.90"), 90),
@@ -278,6 +290,130 @@ Namespace UI
             End If
         End Sub
 
+        ' ---------------- Εφέ (FX) ----------------
+
+        Private Sub BuildEffect(c As TimelineClip)
+            Dim def = Effects.Find(c.Effect)
+            Header(Effects.DisplayName(c.Effect), Effects.CategoryName(If(def?.Category, EffectCategory.Look)) & " · " & TimingText(c), Icons.Filter)
+            If def Is Nothing Then Return
+            ' Αλλαγή εφέ (ίδιου είδους: μετάβαση ή φίλτρο)
+            Dim kind = Combo(Math.Max(160, ContentWidth - 130))
+            For Each d In Effects.All.Where(Function(x) x.IsTransition = def.IsTransition)
+                kind.Items.Add(New Item(Of String)(Effects.DisplayName(d.Id), d.Id))
+            Next
+            SelectValue(kind, c.Effect)
+            AddHandler kind.SelectedIndexChanged, Sub()
+                                                      Dim id = SelectedValue(kind, c.Effect)
+                                                      If id = c.Effect Then Return
+                                                      Change("fxkind" & c.Id, Sub()
+                                                                                   c.Effect = id
+                                                                                   c.Amount = Effects.Find(id).DefaultAmount
+                                                                               End Sub)
+                                                      Rebuild()
+                                                  End Sub
+            Dim rows As New List(Of (String, Control)) From {(Loc.L("ins.fx.kind"), kind)}
+            If def.UsesAmount Then
+                Dim tb As New TrackBar With {.Minimum = 0, .Maximum = 100, .TickFrequency = 10, .Value = CInt(Math.Round(c.Amount * 100)), .Width = Math.Max(120, ContentWidth - 190), .AutoSize = False, .Height = 30}
+                Dim val = Lbl(CInt(Math.Round(c.Amount * 100)).ToString() & "%", True)
+                AddHandler tb.ValueChanged, Sub()
+                                                val.Text = tb.Value.ToString() & "%"
+                                                Change("amount" & c.Id, Sub() c.Amount = tb.Value / 100.0)
+                                            End Sub
+                rows.Add((Loc.L(If(def.AmountIsOpacity, "ins.fx.opacity", "ins.fx.amount")), Flow(tb, val)))
+            End If
+            If def.HasDirection Then
+                Dim dir = Combo(140)
+                For Each d In {"left", "right", "up", "down"}
+                    dir.Items.Add(New Item(Of String)(Loc.L(String.Concat("ins.dir.", d)), d))
+                Next
+                SelectValue(dir, If(c.Direction, "left"))
+                AddHandler dir.SelectedIndexChanged, Sub() Change("dir" & c.Id, Sub() c.Direction = SelectedValue(dir, "left"))
+                rows.Add((Loc.L("ins.fx.direction"), dir))
+            End If
+            If def.HasLut Then
+                Dim txt As New TextBox With {.Width = Math.Max(100, ContentWidth - 170), .ReadOnly = True, .Text = Path.GetFileName(c.LutPath), .Margin = New Padding(3, 5, 3, 3)}
+                tip.SetToolTip(txt, c.LutPath)
+                Dim browse = IconBtn(Icons.OpenFile, Loc.L("ins.fx.lut"), Sub()
+                                                                              Using dlg As New OpenFileDialog With {.Filter = "LUT (*.cube)|*.cube|*.*|*.*"}
+                                                                                  If dlg.ShowDialog(FindForm()) = DialogResult.OK Then
+                                                                                      Change("lut" & c.Id, Sub() c.LutPath = dlg.FileName)
+                                                                                      Rebuild()
+                                                                                  End If
+                                                                              End Using
+                                                                          End Sub, tip, 14)
+                rows.Add(("LUT", Flow(txt, browse)))
+            End If
+            Section(Loc.L("ins.fx"), rows.ToArray())
+            If def.HasRegion Then
+                Dim mk = Function(v As Double, key As String, setter As Action(Of Double)) As NumericUpDown
+                             Dim n = Num(0, 100, CDec(Math.Round(v * 100)), 0, 58)
+                             AddHandler n.ValueChanged, Sub() Change(key & c.Id, Sub() setter(CDbl(n.Value) / 100.0))
+                             Return n
+                         End Function
+                Section(Loc.L("ins.fx.region"),
+                        ("", NoWrap(Flow(CropLbl("X"), mk(c.Region.X, "rx", Sub(v) c.Region.X = v), CropLbl("Y"), mk(c.Region.Y, "ry", Sub(v) c.Region.Y = v), Lbl("%", True)))),
+                        ("", NoWrap(Flow(CropLbl(Loc.L("ed.crop.w")), mk(c.Region.Width, "rw", Sub(v) c.Region.Width = Math.Max(0.02, v)),
+                                         CropLbl(Loc.L("ed.crop.h")), mk(c.Region.Height, "rh", Sub(v) c.Region.Height = Math.Max(0.02, v)), Lbl("%", True)))),
+                        (Nothing, Info(Loc.L("ins.fx.region.hint"))))
+            End If
+            Dim dur = Seconds(c.Duration, If(c.Effect = "reverse", Effects.MaxReverseSeconds, 3600), "dur" & c.Id, Sub(v)
+                                                                                                                      c.SourceIn = 0
+                                                                                                                      c.SourceOut = Math.Max(TimelineOps.MinClipLength, v)
+                                                                                                                  End Sub)
+            dur.Minimum = 0.1D
+            Dim trows As New List(Of (String, Control)) From {(Loc.L("ins.duration"), Flow(dur, Lbl("s", True)))}
+            If Not def.IsTransition Then trows.AddRange(FadeRows(c))
+            Section(Loc.L("ins.timing.title"), trows.ToArray())
+            If def.IsTransition Then
+                Dim ok = TimelineOps.Transitions(_project).Values.Any(Function(x) x.Fx Is c)
+                Section(Loc.L("ins.fx.transition"), (Nothing, Info(If(ok, Loc.L("ins.fx.trans.ok"), Loc.L("ins.fx.trans.none")))))
+            Else
+                Section(Loc.L("ins.fx.howto"), (Nothing, Info(Loc.L("ins.fx.stack"))))
+            End If
+        End Sub
+
+        ''' <summary>Θέση, μέγεθος και περιστροφή στην εικόνα (βίντεο, εικόνα, κείμενο).</summary>
+        Private Function TransformRows(c As TimelineClip, isText As Boolean) As List(Of (String, Control))
+            Dim rows As New List(Of (String, Control))
+            Dim mkPct = Function(v As Double, key As String, max As Integer, setter As Action(Of Double)) As NumericUpDown
+                            Dim n = Num(-100, max, CDec(Math.Round(v * 100)), 0, 64)
+                            AddHandler n.ValueChanged, Sub() Change(key & c.Id, Sub() setter(CDbl(n.Value) / 100.0))
+                            Return n
+                        End Function
+            If Not isText Then
+                Dim sc = Num(5, 500, CDec(Math.Round(c.Scale * 100)), 0, 64)
+                AddHandler sc.ValueChanged, Sub() Change("scale" & c.Id, Sub() c.Scale = CDbl(sc.Value) / 100.0)
+                rows.Add((Loc.L("ins.scale"), Flow(sc, Lbl("%", True))))
+            End If
+            Dim setCustom = Sub()
+                                If isText AndAlso c.Position <> TextPosition.Custom Then c.Position = TextPosition.Custom
+                            End Sub
+            rows.Add((Loc.L("ins.pos"), NoWrap(Flow(CropLbl("X"), mkPct(c.PosX, "px", 200, Sub(v)
+                                                                                                c.PosX = v
+                                                                                                setCustom()
+                                                                                            End Sub),
+                                                    CropLbl("Y"), mkPct(c.PosY, "py", 200, Sub(v)
+                                                                                                c.PosY = v
+                                                                                                setCustom()
+                                                                                            End Sub), Lbl("%", True)))))
+            Dim ang = Num(-180, 180, CDec(Math.Round(c.Angle)), 0, 64)
+            AddHandler ang.ValueChanged, Sub() Change("angle" & c.Id, Sub()
+                                                                         c.Angle = CDbl(ang.Value)
+                                                                         setCustom()
+                                                                     End Sub)
+            rows.Add((Loc.L("ins.angle"), Flow(ang, Lbl("°", True))))
+            Dim reset = Btn(Loc.L("ins.transform.reset"), Sub()
+                                                              Change("reset" & c.Id, Sub()
+                                                                                         c.PosX = 0.5 : c.PosY = 0.5 : c.Scale = 1 : c.Angle = 0
+                                                                                         If isText Then c.Position = TextPosition.Bottom
+                                                                                     End Sub)
+                                                              Rebuild()
+                                                          End Sub, False, Nothing, "", Icons.Sync)
+            rows.Add(("", reset))
+            rows.Add((Nothing, Info(Loc.L(If(isText, "ins.text.drag", "ins.video.drag")))))
+            Return rows
+        End Function
+
         ' ---------------- Ήχος ----------------
 
         Private Sub BuildAudio(c As TimelineClip)
@@ -317,9 +453,16 @@ Namespace UI
             Dim pos = Combo(140)
             pos.Items.AddRange({New Item(Of TextPosition)(Loc.L("ins.pos.bottom"), TextPosition.Bottom),
                                 New Item(Of TextPosition)(Loc.L("ins.pos.center"), TextPosition.Center),
-                                New Item(Of TextPosition)(Loc.L("ins.pos.top"), TextPosition.Top)})
+                                New Item(Of TextPosition)(Loc.L("ins.pos.top"), TextPosition.Top),
+                                New Item(Of TextPosition)(Loc.L("ins.pos.custom"), TextPosition.Custom)})
             SelectValue(pos, c.Position)
             AddHandler pos.SelectedIndexChanged, Sub() Change("pos" & c.Id, Sub() c.Position = SelectedValue(pos, TextPosition.Bottom))
+            Dim anim = Combo(160)
+            For Each v In [Enum].GetValues(Of TextAnimation)()
+                anim.Items.Add(New Item(Of TextAnimation)(Loc.L(String.Concat("ins.anim.", v.ToString().ToLowerInvariant())), v))
+            Next
+            SelectValue(anim, c.Animation)
+            AddHandler anim.SelectedIndexChanged, Sub() Change("anim" & c.Id, Sub() c.Animation = SelectedValue(anim, TextAnimation.None))
             Dim box As New CheckBox With {.Text = Loc.L("ins.box"), .AutoSize = True, .Checked = c.Box}
             AddHandler box.CheckedChanged, Sub() Change("box" & c.Id, Sub() c.Box = box.Checked)
             Dim dur = Seconds(c.Duration, 3600, "dur" & c.Id, Sub(v)
@@ -332,7 +475,9 @@ Namespace UI
                     (Loc.L("ins.fontsize"), size),
                     (Loc.L("ins.color"), color),
                     (Loc.L("ins.position"), pos),
-                    ("", box))
+                    ("", box),
+                    (Loc.L("ins.anim"), anim))
+            Section(Loc.L("ins.transform"), TransformRows(c, True).ToArray())
             Dim rows As New List(Of (String, Control)) From {(Loc.L("ins.duration"), Flow(dur, Lbl("s", True)))}
             rows.AddRange(FadeRows(c))
             Section(Loc.L("ins.timing.title"), rows.ToArray())

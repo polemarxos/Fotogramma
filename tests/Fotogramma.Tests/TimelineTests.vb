@@ -155,7 +155,7 @@ Public Class TimelineOpsTests
         Dim back = Project.FromJson(p.ToJson())
         Assert.Equal("Γεια σου" & vbLf & "κόσμε", back.AllClips.First(Function(c) c.Kind = TrackKind.Text).Text)
         Assert.Equal(p.Duration, back.Duration, 3)
-        Assert.Equal(4, back.Tracks.Count)
+        Assert.Equal(5, back.Tracks.Count)
     End Sub
 
     <Fact>

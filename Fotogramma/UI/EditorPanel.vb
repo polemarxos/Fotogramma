@@ -29,55 +29,27 @@ Namespace UI
         ' ---------- controls ----------
         Private ReadOnly timeline As New TimelineControl With {.Dock = DockStyle.Fill}
         Private ReadOnly inspector As New Inspector With {.Dock = DockStyle.Fill}
-        Private ReadOnly mediaList As New ListView With {.View = View.Details, .FullRowSelect = True, .HeaderStyle = ColumnHeaderStyle.None,
-                                                         .Dock = DockStyle.Fill, .BorderStyle = BorderStyle.None, .MultiSelect = True, .AllowDrop = True,
-                                                         .ShowItemToolTips = True}
-        Private ReadOnly videoHost As New Panel With {.Dock = DockStyle.Fill, .BackColor = Color.Black, .Tag = "keepcolor"}
-        Private ReadOnly cover As New Label With {.Dock = DockStyle.Fill, .TextAlign = ContentAlignment.MiddleCenter, .ForeColor = Color.Gray,
-                                                  .BackColor = Color.Black, .Tag = "keepcolor", .AllowDrop = True}
-        Private _videoView As LibVLCSharp.WinForms.VideoView
-        ' Οθόνη «Πρόγραμμα»: το τελικό αποτέλεσμα της γραμμής χρόνου (καρέ σε παύση, ζωντανή ροή στην αναπαραγωγή).
-        Private ReadOnly progHost As New Panel With {.Dock = DockStyle.Fill, .BackColor = Color.Black, .Tag = "keepcolor"}
-        Private ReadOnly progPic As New PictureBox With {.Dock = DockStyle.Fill, .SizeMode = PictureBoxSizeMode.Zoom, .BackColor = Color.Black, .Tag = "keepcolor", .Visible = False}
-        Private ReadOnly progCover As New Label With {.Dock = DockStyle.Fill, .TextAlign = ContentAlignment.MiddleCenter, .ForeColor = Color.Gray,
-                                                      .BackColor = Color.Black, .Tag = "keepcolor"}
-        Private ReadOnly lblProgState As New Label With {.AutoSize = True, .Margin = New Padding(8, 4, 4, 2), .Tag = "keepcolor"}
-        Private _progView As LibVLCSharp.WinForms.VideoView
+        Private ReadOnly mediaList As New ListView With {.View = View.LargeIcon, .Dock = DockStyle.Fill, .BorderStyle = BorderStyle.None, .MultiSelect = True,
+                                                         .AllowDrop = True, .ShowItemToolTips = True}
+        Private ReadOnly thumbs As New ImageList With {.ImageSize = New Size(ThumbW, ThumbH), .ColorDepth = ColorDepth.Depth32Bit}
+        Private ReadOnly fxTree As New TreeView With {.Dock = DockStyle.Fill, .BorderStyle = BorderStyle.None, .ShowLines = False, .ShowRootLines = False,
+                                                      .FullRowSelect = True, .HideSelection = False, .ItemHeight = 24, .Visible = False}
+        Private ReadOnly monitor As New PreviewMonitor With {.Dock = DockStyle.Fill}
+        Private ReadOnly lblProgState As New Label With {.AutoSize = True, .Margin = New Padding(8, 13, 4, 0), .Tag = "muted"}
         Private ReadOnly lblTime As New Label With {.AutoSize = True, .Font = New Font("Consolas", 14.0F, FontStyle.Regular), .Margin = New Padding(8, 7, 2, 0)}
         Private ReadOnly lblTotal As New Label With {.AutoSize = True, .Font = New Font("Consolas", 9.5F, FontStyle.Regular), .Margin = New Padding(0, 13, 6, 0), .Tag = "muted"}
         Private ReadOnly cbPreset As ComboBox = Combo(260)
         Private ReadOnly pb As New ProgressBar With {.Width = 220, .Height = 14, .Maximum = 1000, .Margin = New Padding(6, 8, 6, 4), .Visible = False}
         Private ReadOnly lblStatus As New Label With {.AutoSize = True, .Margin = New Padding(6, 7, 6, 4), .Tag = "muted"}
         Private ReadOnly tip As New ToolTip With {.InitialDelay = 400}
-        Private btnPlay, btnUndo, btnRedo, btnLink, btnSnap, btnCancel, btnExport As IconButton
+        Private btnPlay, btnUndo, btnRedo, btnLink, btnSnap, btnCancel, btnExport, btnFiles, btnFx As IconButton
         Private ReadOnly exportMenu As New ContextMenuStrip
         Private miFast As ToolStripMenuItem
+        Private Const ThumbW As Integer = 112
+        Private Const ThumbH As Integer = 63
 
         ' ---------- αναπαραγωγή ----------
-        Private _libVlc As Vlc.LibVLC
-        Private _player As Vlc.MediaPlayer
-        Private _vlcMedia As Vlc.Media
-        Private _vlcFailed As Boolean
-        Private _loadedPath As String = ""
-        Private _pendingSeekMs As Long = -1
-        Private _pauseWhenPlaying As Boolean
-        Private _muteAfterLoad As Boolean
         Private _playing As Boolean
-        Private _playClip As TimelineClip
-        Private ReadOnly _clock As New Stopwatch
-        Private _clockBase As Double
-        ' ---------- ζωντανή προεπισκόπηση (Πρόγραμμα) ----------
-        Private _progPlayer As Vlc.MediaPlayer
-        Private _liveProc As Process
-        Private _liveInput As Vlc.StreamMediaInput
-        Private _liveMedia As Vlc.Media
-        Private _live As Boolean
-        Private _liveFrom As Double
-        Private ReadOnly frameTimer As New System.Windows.Forms.Timer With {.Interval = 110}
-        Private _frameCts As CancellationTokenSource
-        Private _frameReq As Integer
-        Private _pvProject As Project
-        Private _pvRevision As Integer = -1
         Private _tempPreset As Preset
         Private ReadOnly tmr As New System.Windows.Forms.Timer With {.Interval = 40}
 
@@ -146,9 +118,8 @@ Namespace UI
             exportMenu.Items.Add(Loc.L("ed.ex.gif"), Nothing, Sub() ExportGif())
             AddHandler exportMenu.Opening, Sub() miFast.Enabled = TimelineRenderer.CanFastExport(_project)
 
-            ' ===== Βιβλιοθήκη =====
-            mediaList.Columns.Add("", 140)
-            mediaList.Columns.Add("", 60, HorizontalAlignment.Right)
+            ' ===== Βιβλιοθήκη: αρχεία (μικρογραφίες) και λίστα εφέ (FX) =====
+            mediaList.LargeImageList = thumbs
             AddHandler mediaList.ItemDrag, Sub(s, e)
                                                Dim paths = mediaList.SelectedItems.Cast(Of ListViewItem)().Select(Function(i) CStr(i.Tag)).ToArray()
                                                If paths.Length > 0 Then mediaList.DoDragDrop(New DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy)
@@ -157,33 +128,61 @@ Namespace UI
                                                   Dim paths = mediaList.SelectedItems.Cast(Of ListViewItem)().Select(Function(i) CStr(i.Tag)).ToList()
                                                   If paths.Count > 0 Then AddFiles(paths)
                                               End Sub
-            AddHandler mediaList.ClientSizeChanged, Sub()
-                                                        If mediaList.Columns.Count = 2 Then mediaList.Columns(0).Width = Math.Max(60, mediaList.ClientSize.Width - mediaList.Columns(1).Width - 4)
-                                                    End Sub
             AddHandler mediaList.DragEnter, AddressOf OnDragEnterFiles
+            AddHandler mediaList.DragOver, AddressOf OnDragEnterFiles
             AddHandler mediaList.DragDrop, Sub(s, e)
                                                Dim files = TryCast(e.Data?.GetData(DataFormats.FileDrop), String())
                                                If files IsNot Nothing Then ImportToBin(files)
                                            End Sub
-            Dim binHeader = Lbl(Loc.L("ed.bin"))
-            binHeader.Font = New Font("Segoe UI Semibold", 10.0F)
-            binHeader.Margin = New Padding(8, 8, 4, 4)
-            Dim binHint = Lbl(Loc.L("ed.bin.hint"), True)
-            binHint.MaximumSize = New Size(190, 0)
-            binHint.Margin = New Padding(8, 4, 4, 8)
+            BuildFxTree()
+            AddHandler fxTree.ItemDrag, Sub(s, e)
+                                            Dim n = TryCast(e.Item, TreeNode)
+                                            If n?.Tag IsNot Nothing Then fxTree.DoDragDrop(New DataObject(TimelineControl.FxFormat, CStr(n.Tag)), DragDropEffects.Copy)
+                                        End Sub
+            AddHandler fxTree.NodeMouseDoubleClick, Sub(s, e)
+                                                        If e.Node?.Tag IsNot Nothing Then AddEffectAt(CStr(e.Node.Tag), timeline.Playhead, Nothing)
+                                                    End Sub
+            AddHandler fxTree.BeforeCollapse, Sub(s, e) e.Cancel = True
+            btnFiles = DirectCast(Btn(Loc.L("ed.bin"), Sub() ShowBinPage(False), False, tip, Loc.L("ed.bin.hint"), Icons.Folder), IconButton)
+            btnFx = DirectCast(Btn("FX", Sub() ShowBinPage(True), False, tip, Loc.L("ed.fx.hint"), Icons.Filter), IconButton)
+            Dim binTabs = Flow(btnFiles, btnFx)
+            binTabs.WrapContents = False
+            binTabs.Margin = New Padding(4, 4, 4, 2)
+            Dim binHint As New Label With {.AutoSize = True, .Margin = New Padding(8, 4, 4, 8), .Tag = "muted", .MaximumSize = New Size(240, 0)}
+            AddHandler mediaList.VisibleChanged, Sub() binHint.Text = If(mediaList.Visible, Loc.L("ed.bin.hint"), Loc.L("ed.fx.hint"))
+            binHint.Text = Loc.L("ed.bin.hint")
+            Dim binBody As New Panel With {.Dock = DockStyle.Fill, .Margin = New Padding(0)}
+            binBody.Controls.Add(mediaList)
+            binBody.Controls.Add(fxTree)
             Dim bin As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 3}
             bin.RowStyles.Add(New RowStyle(SizeType.AutoSize))
             bin.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
             bin.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-            bin.Controls.Add(binHeader, 0, 0)
-            bin.Controls.Add(mediaList, 0, 1)
+            bin.Controls.Add(binTabs, 0, 0)
+            bin.Controls.Add(binBody, 0, 1)
             bin.Controls.Add(binHint, 0, 2)
+            ShowBinPage(False)
 
-            ' ===== Προεπισκόπηση =====
-            cover.Text = Loc.L("ed.drop")
-            videoHost.Controls.Add(cover)
-            AddHandler cover.DragEnter, AddressOf OnDragEnterFiles
-            AddHandler cover.DragDrop, AddressOf OnDropFiles
+            ' ===== Προεπισκόπηση (μία οθόνη: το τελικό αποτέλεσμα) =====
+            monitor.Project = _project
+            monitor.SelectionProvider = Function() timeline.Selection
+            monitor.DropTarget.Text = Loc.L("ed.drop")
+            AddHandler monitor.DropTarget.DragEnter, AddressOf OnDragEnterFiles
+            AddHandler monitor.DropTarget.DragDrop, AddressOf OnDropFiles
+            AddHandler monitor.FrameControl.DragEnter, AddressOf OnDragEnterFiles
+            AddHandler monitor.FrameControl.DragDrop, AddressOf OnDropFiles
+            AddHandler monitor.EditStarting, Sub() BeginEdit()
+            AddHandler monitor.EditFinished, Sub() EndEdit(True)
+            AddHandler monitor.ClipPicked, Sub(s, c)
+                                               timeline.Selection.Clear()
+                                               If c IsNot Nothing Then timeline.Selection.Add(c)
+                                               timeline.Invalidate()
+                                               SelectionChanged()
+                                           End Sub
+            AddHandler monitor.StatusChanged, Sub(s, text)
+                                                  lblProgState.Text = text
+                                                  lblProgState.ForeColor = If(text.StartsWith("●"), Theme.Success, Theme.Muted)
+                                              End Sub
             btnPlay = IconBtn(Icons.Play, Loc.L("ed.tip.play"), Sub() TogglePlay(), tip, 18)
             btnPlay.Size = New Size(46, 38)
             Dim transport = Flow(
@@ -194,37 +193,15 @@ Namespace UI
                 IconBtn(Icons.ChevronRight, Loc.L("ed.tp.nextframe"), Sub() StepFrame(1), tip, 11),
                 IconBtn(Icons.ChevronRight, Loc.L("ed.tp.nextedit"), Sub() JumpEdit(1), tip),
                 IconBtn(Icons.Next, Loc.L("ed.tp.end"), Sub() SeekTo(_project.Duration), tip),
-                lblTime, lblTotal)
+                lblTime, lblTotal, lblProgState)
             ' Σε στενό παράθυρο ο χρόνος πάει στη δεύτερη γραμμή αντί να κόβεται.
             transport.WrapContents = True
             transport.Padding = New Padding(4, 4, 4, 2)
-            progHost.Controls.Add(progPic)
-            progHost.Controls.Add(progCover)
-            progCover.BringToFront()
-            progCover.Text = Loc.L("ed.pg.empty")
-            Dim monitors As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 2, .Margin = New Padding(0)}
-            monitors.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 50))
-            monitors.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 50))
-            monitors.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-            monitors.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
-            Dim srcTitle = Lbl(Loc.L("ed.mon.source"), True)
-            srcTitle.Margin = New Padding(8, 4, 4, 2)
-            tip.SetToolTip(srcTitle, Loc.L("ed.mon.source.tip"))
-            Dim progTitle = Flow(Lbl(Loc.L("ed.mon.program")), lblProgState)
-            progTitle.WrapContents = False
-            progTitle.Margin = New Padding(0)
-            tip.SetToolTip(progTitle, Loc.L("ed.mon.program.tip"))
-            videoHost.Margin = New Padding(0, 0, 2, 0)
-            progHost.Margin = New Padding(2, 0, 0, 0)
-            monitors.Controls.Add(srcTitle, 0, 0)
-            monitors.Controls.Add(progTitle, 1, 0)
-            monitors.Controls.Add(videoHost, 0, 1)
-            monitors.Controls.Add(progHost, 1, 1)
-            AddHandler progHost.Resize, Sub() If Not _playing Then RequestProgramFrame()
+            tip.SetToolTip(monitor, Loc.L("ed.mon.program.tip"))
             Dim previewArea As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 2}
             previewArea.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
             previewArea.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-            previewArea.Controls.Add(monitors, 0, 0)
+            previewArea.Controls.Add(monitor, 0, 0)
             previewArea.Controls.Add(transport, 0, 1)
 
             ' ===== Γραμμή χρόνου =====
@@ -240,10 +217,12 @@ Namespace UI
                 Sep(),
                 btnLink,
                 IconBtn(Icons.Crossfade, Loc.L("ed.tl.crossfade"), Sub() DoCrossfade(), tip),
+                IconBtn(Icons.Filter, Loc.L("ed.tl.fxlist"), Sub() ShowBinPage(True), tip),
                 IconBtn(Icons.Font, Loc.L("ed.tl.text"), Sub() DoAddText(), tip),
                 Sep(),
                 TrackBtn("V", Loc.L("ed.tl.addvideo"), TrackKind.Video),
                 TrackBtn("A", Loc.L("ed.tl.addaudio"), TrackKind.Audio),
+                TrackBtn("FX", Loc.L("ed.tl.addfx"), TrackKind.Effect),
                 Sep(),
                 IconBtn(Icons.Range, Loc.L("ed.tl.rangein"), Sub() SetRange(True), tip, 14),
                 IconBtn(Icons.Range, Loc.L("ed.tl.rangeout"), Sub() SetRange(False), tip, 14),
@@ -276,7 +255,7 @@ Namespace UI
                                           Try
                                               splitMain.Panel2MinSize = 200
                                               splitMain.SplitterDistance = Math.Max(250, splitMain.Height - 330)
-                                              splitLeft.SplitterDistance = 200
+                                              splitLeft.SplitterDistance = 264
                                               splitRight.Panel2MinSize = 280
                                               splitRight.SplitterDistance = Math.Max(300, splitRight.Width - 340)
                                           Catch
@@ -307,17 +286,17 @@ Namespace UI
             AddHandler timeline.ClipMenuRequested, AddressOf ShowClipMenu
             AddHandler timeline.HeaderMenuRequested, AddressOf ShowHeaderMenu
             AddHandler timeline.FilesDropped, Sub(s, d) AddFiles(d.Paths, d.Time, d.Track)
+            AddHandler timeline.EffectDropped, Sub(s, d) AddEffectAt(d.Id, d.Time, d.Track)
             AddHandler inspector.Changing, Sub(s, key) BeginEdit(key)
             AddHandler inspector.Changed, Sub() EndEdit(False)
             AddHandler inspector.AutoCropRequested, AddressOf AutoCrop
             AddHandler _cache.Updated, Sub()
-                                           If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(Sub() timeline.Invalidate())
+                                           If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(Sub()
+                                                                                                          timeline.Invalidate()
+                                                                                                          RefreshBinImages()
+                                                                                                      End Sub)
                                        End Sub
             AddHandler tmr.Tick, AddressOf OnTick
-            AddHandler frameTimer.Tick, Sub()
-                                            frameTimer.Stop()
-                                            RenderProgramFrame()
-                                        End Sub
             AddHandler DragEnter, AddressOf OnDragEnterFiles
             AddHandler DragDrop, AddressOf OnDropFiles
             AddHandler cbPreset.SelectedIndexChanged, Sub()
@@ -382,7 +361,7 @@ Namespace UI
             If rebuildInspector Then inspector.ShowFor(_project, timeline.Selection.ToList())
             UpdateUi()
             If _playing Then
-                If _live Then StartAt(timeline.Playhead)
+                StartAt(timeline.Playhead)
             Else
                 ShowFrameAt(timeline.Playhead)
             End If
@@ -451,8 +430,143 @@ Namespace UI
 
         Private Sub SelectionChanged()
             inspector.ShowFor(_project, timeline.Selection.ToList())
+            monitor.InvalidateOverlay()
             UpdateUi()
         End Sub
+
+        ' ================= Βιβλιοθήκη: μικρογραφίες και FX =================
+
+        Private Sub ShowBinPage(fx As Boolean)
+            mediaList.Visible = Not fx
+            fxTree.Visible = fx
+            btnFiles.Checked = Not fx
+            btnFx.Checked = fx
+            btnFiles.Invalidate() : btnFx.Invalidate()
+        End Sub
+
+        Private Sub BuildFxTree()
+            fxTree.BeginUpdate()
+            fxTree.Nodes.Clear()
+            For Each cat In [Enum].GetValues(Of EffectCategory)()
+                Dim n = fxTree.Nodes.Add(Effects.CategoryName(cat))
+                n.NodeFont = New Font(fxTree.Font, FontStyle.Bold)
+                For Each d In Effects.All.Where(Function(x) x.Category = cat)
+                    Dim child = n.Nodes.Add(Effects.DisplayName(d.Id))
+                    child.Tag = d.Id
+                    child.ToolTipText = Loc.L(If(d.IsTransition, "ed.fx.tip.transition", "ed.fx.tip.effect"))
+                Next
+            Next
+            fxTree.ShowNodeToolTips = True
+            fxTree.ExpandAll()
+            If fxTree.Nodes.Count > 0 Then fxTree.TopNode = fxTree.Nodes(0)
+            fxTree.EndUpdate()
+        End Sub
+
+        ''' <summary>Προσθέτει εφέ από τη λίστα FX (οι μεταβάσεις πάνε στο κοντινότερο σημείο κοπής).</summary>
+        Private Sub AddEffectAt(effectId As String, t As Double, track As Track)
+            Dim def = Effects.Find(effectId)
+            If def Is Nothing Then Return
+            If Not _project.AllClips.Any(Function(c) c.Kind = TrackKind.Video) AndAlso Not def.IsTransition Then
+                If _project.Duration <= 0 Then
+                    lblStatus.Text = Loc.L("ed.fx.novideo")
+                    Return
+                End If
+            End If
+            Dim clip As TimelineClip = Nothing
+            _history.Push(_project)
+            _lastKey = ""
+            clip = TimelineOps.AddEffect(_project, effectId, t, track)
+            If clip Is Nothing Then
+                _history.DiscardLast()
+                lblStatus.Text = Loc.L(If(def.IsTransition, "ed.crossfade.none", "ed.fx.novideo"))
+                Media.SystemSounds.Beep.Play()
+                Return
+            End If
+            timeline.Selection.Clear()
+            timeline.Selection.Add(clip)
+            EndEdit(True)
+            lblStatus.Text = Loc.L("ed.fx.added", Effects.DisplayName(effectId), _project.TrackName(_project.TrackOf(clip)))
+        End Sub
+
+        ''' <summary>Μικρογραφία για τη βιβλιοθήκη: εικόνα/καρέ, διάρκεια και σήμα είδους.</summary>
+        Private Function BinImage(info As MediaInfo) As Bitmap
+            Dim bmp As New Bitmap(ThumbW, ThumbH)
+            Using g = Graphics.FromImage(bmp)
+                g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias
+                g.InterpolationMode = Drawing2D.InterpolationMode.HighQualityBicubic
+                g.Clear(Color.FromArgb(28, 28, 32))
+                Dim poster = _cache.GetPoster(info.Path)
+                If poster IsNot Nothing Then
+                    Dim k = Math.Max(ThumbW / CDbl(poster.Width), ThumbH / CDbl(poster.Height))
+                    Dim w = CInt(poster.Width * k), h = CInt(poster.Height * k)
+                    g.DrawImage(poster, (ThumbW - w) \ 2, (ThumbH - h) \ 2, w, h)
+                ElseIf Not info.HasVideo Then
+                    Dim wave = _cache.GetWave(info.Path)
+                    Using b As New SolidBrush(Color.FromArgb(46, 139, 87))
+                        g.FillRectangle(b, 0, 0, ThumbW, ThumbH)
+                    End Using
+                    If wave IsNot Nothing AndAlso wave.Length > 0 Then
+                        Using p As New Pen(Color.FromArgb(210, 230, 255, 230))
+                            For x = 0 To ThumbW - 1
+                                Dim i0 = CInt(x / CDbl(ThumbW) * wave.Length), i1 = Math.Max(i0, CInt((x + 1) / CDbl(ThumbW) * wave.Length) - 1)
+                                Dim m = 0.0F
+                                For i = i0 To Math.Min(wave.Length - 1, i1)
+                                    m = Math.Max(m, wave(i))
+                                Next
+                                Dim hh = m * (ThumbH / 2.0F - 6)
+                                g.DrawLine(p, x, ThumbH / 2.0F - hh, x, ThumbH / 2.0F + hh)
+                            Next
+                        End Using
+                    End If
+                End If
+                ' Σήμα είδους
+                Dim glyph = If(info.IsImage, Icons.Picture, If(info.HasVideo, Icons.Video, Icons.Music))
+                Using b As New SolidBrush(Color.FromArgb(170, 0, 0, 0))
+                    g.FillEllipse(b, 3, 3, 20, 20)
+                End Using
+                Icons.Draw(g, glyph, New RectangleF(3, 3, 20, 20), Color.White, 10)
+                ' Διάρκεια
+                If Not info.IsImage Then
+                    Dim txt = TimeUtil.ToDisplay(info.Duration, False)
+                    Using f As New Font("Segoe UI", 7.5F, FontStyle.Bold)
+                        Dim sz = TextRenderer.MeasureText(txt, f, Size.Empty, TextFormatFlags.NoPadding)
+                        Dim r As New Rectangle(ThumbW - sz.Width - 8, ThumbH - sz.Height - 5, sz.Width + 5, sz.Height + 2)
+                        Using path = IconButton.RoundRect(New RectangleF(r.X, r.Y, r.Width, r.Height), 3), b As New SolidBrush(Color.FromArgb(190, 0, 0, 0))
+                            g.FillPath(b, path)
+                        End Using
+                        TextRenderer.DrawText(g, txt, f, r, Color.White, TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPadding)
+                    End Using
+                End If
+            End Using
+            Return bmp
+        End Function
+
+        Private Sub AddBinItem(info As MediaInfo)
+            thumbs.Images.Add(info.Path, BinImage(info))
+            Dim tipText = info.Path & Environment.NewLine & If(info.IsImage, info.Width.ToString() & "×" & info.Height.ToString(),
+                          TimeUtil.ToDisplay(info.Duration, False) & If(info.HasVideo, " · " & info.DisplayWidth.ToString() & "×" & info.DisplayHeight.ToString(), ""))
+            mediaList.Items.Add(New ListViewItem(Path.GetFileName(info.Path)) With {.Tag = info.Path, .ToolTipText = tipText, .ImageKey = info.Path})
+        End Sub
+
+        ''' <summary>Ανανεώνει τις μικρογραφίες όταν έρθουν από το παρασκήνιο.</summary>
+        Private Sub RefreshBinImages()
+            For Each it As ListViewItem In mediaList.Items
+                Dim info As MediaInfo = Nothing
+                If Not _media.TryGetValue(CStr(it.Tag), info) Then Continue For
+                Dim idx = thumbs.Images.IndexOfKey(info.Path)
+                If idx < 0 Then Continue For
+                If _binReady.Contains(info.Path) Then Continue For
+                Dim ready = _cache.GetPoster(info.Path) IsNot Nothing OrElse (Not info.HasVideo AndAlso _cache.GetWave(info.Path) IsNot Nothing)
+                If Not ready Then Continue For
+                _binReady.Add(info.Path)
+                Dim old = thumbs.Images(idx)
+                thumbs.Images(idx) = BinImage(info)
+                old.Dispose()
+            Next
+            mediaList.Invalidate()
+        End Sub
+
+        Private ReadOnly _binReady As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
         ' ================= Αρχεία =================
 
@@ -487,8 +601,8 @@ Namespace UI
             Dim list As New List(Of String)
             For Each f In files
                 If Directory.Exists(f) Then
-                    list.AddRange(Directory.EnumerateFiles(f).Where(AddressOf OutputNaming.IsMediaFile).OrderBy(Function(x) x))
-                ElseIf File.Exists(f) AndAlso OutputNaming.IsMediaFile(f) Then
+                    list.AddRange(Directory.EnumerateFiles(f).Where(AddressOf OutputNaming.IsEditorFile).OrderBy(Function(x) x))
+                ElseIf File.Exists(f) AndAlso OutputNaming.IsEditorFile(f) Then
                     list.Add(f)
                 End If
             Next
@@ -498,10 +612,10 @@ Namespace UI
                     If Not _media.TryGetValue(f, info) Then
                         lblStatus.Text = Loc.L("job.analyzing") & " " & Path.GetFileName(f)
                         info = Await AppState.Tools.ProbeAsync(f, CancellationToken.None)
-                        If info.Duration <= 0 Then Throw New InvalidDataException(Loc.L("err.noduration"))
+                        If info.Duration <= 0 AndAlso Not info.IsImage Then Throw New InvalidDataException(Loc.L("err.noduration"))
                         If Not info.HasVideo AndAlso Not info.HasAudio Then Throw New InvalidDataException(Loc.L("err.noduration"))
                         _media(f) = info
-                        mediaList.Items.Add(New ListViewItem({Path.GetFileName(f), TimeUtil.ToDisplay(info.Duration, False)}) With {.Tag = f, .ToolTipText = f})
+                        AddBinItem(info)
                         _cache.Request(info)
                     End If
                     result.Add(info)
@@ -532,7 +646,7 @@ Namespace UI
                 Dim vt As Track = Nothing, at As Track = Nothing
                 If target IsNot Nothing AndAlso target.Kind = TrackKind.Video AndAlso _project.Tracks.Contains(target) Then vt = target
                 If target IsNot Nothing AndAlso target.Kind = TrackKind.Audio AndAlso _project.Tracks.Contains(target) Then at = target
-                If Not info.HasVideo AndAlso at Is Nothing Then
+                If Not info.HasVideo AndAlso at Is Nothing AndAlso info.HasAudio Then
                     Dim audios = _project.TracksOf(TrackKind.Audio)
                     at = If(audios.Count > 1, audios(1), audios(0))
                 End If
@@ -540,13 +654,13 @@ Namespace UI
                 If start < 0 Then
                     If info.HasVideo Then
                         start = TimelineOps.EndOfTrack(If(vt, _project.TracksOf(TrackKind.Video)(0)))
-                        If info.HasAudio Then start = Math.Max(start, TimelineOps.EndOfTrack(If(at, _project.TracksOf(TrackKind.Audio)(0))))
+                        If info.HasAudio AndAlso Not info.IsImage Then start = Math.Max(start, TimelineOps.EndOfTrack(If(at, _project.TracksOf(TrackKind.Audio)(0))))
                     Else
                         start = TimelineOps.EndOfTrack(at)
                     End If
                 End If
                 added.AddRange(TimelineOps.AddMedia(_project, info, start, vt, at))
-                If t >= 0 Then t = start + info.Duration
+                If t >= 0 Then t = start + If(info.IsImage, TimelineOps.ImageDuration, info.Duration)
             Next
             timeline.Selection.Clear()
             For Each c In added
@@ -580,7 +694,6 @@ Namespace UI
             timeline.Project = _project
             timeline.Playhead = 0
             inspector.ShowFor(_project, Nothing)
-            ShowBlack()
             ShowFrameAt(0)
             UpdateUi()
         End Sub
@@ -618,7 +731,7 @@ Namespace UI
             End Using
             Try
                 Dim p = Project.FromJson(File.ReadAllText(file_))
-                Dim paths = p.AllClips.Where(Function(c) c.Kind <> TrackKind.Text).Select(Function(c) c.SourcePath).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                Dim paths = p.AllClips.Where(Function(c) c.HasSource).Select(Function(c) c.SourcePath).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
                 Dim existing = paths.Where(Function(x) File.Exists(x)).ToList()
                 Await ProbeFilesAsync(existing)
                 For Each c In p.AllClips
@@ -703,23 +816,16 @@ Namespace UI
                   End Function)
         End Sub
 
+        ''' <summary>Crossfade (ως εφέ στο FX) στο σημείο κοπής κοντά στην κεφαλή.</summary>
         Private Sub DoCrossfade()
-            Dim t = timeline.Playhead
-            Dim tol = Math.Max(0.3, 12 / timeline.PixelsPerSecond)
-            Dim found = False
-            Apply(Function()
-                      For Each tr In _project.TracksOf(TrackKind.Video).Concat(_project.TracksOf(TrackKind.Audio))
-                          Dim cuts = tr.Clips.Select(Function(c) c.Start).
-                                     Where(Function(s) Math.Abs(s - t) <= tol AndAlso tr.Clips.Any(Function(o) Math.Abs(o.End - s) < 0.05)).
-                                     OrderBy(Function(s) Math.Abs(s - t)).ToList()
-                          If cuts.Count > 0 AndAlso TimelineOps.Crossfade(_project, tr, cuts(0), 1.0) Then
-                              found = True
-                              Return True
-                          End If
-                      Next
-                      Return False
-                  End Function)
-            If Not found Then lblStatus.Text = Loc.L("ed.crossfade.none")
+            Dim tol = Math.Max(0.5, 16 / timeline.PixelsPerSecond)
+            Dim cut = TimelineOps.FindCut(_project, timeline.Playhead, tol)
+            If cut Is Nothing Then
+                lblStatus.Text = Loc.L("ed.crossfade.none")
+                Media.SystemSounds.Beep.Play()
+                Return
+            End If
+            AddEffectAt("crossfade", cut.Value.T, Nothing)
         End Sub
 
         Private Sub DoAddText()
@@ -822,77 +928,13 @@ Namespace UI
 
         ' ================= Αναπαραγωγή =================
 
-        Private Function EnsurePlayer() As Boolean
-            If _player IsNot Nothing Then Return True
-            If _vlcFailed Then Return False
-            Try
-                _libVlc = New Vlc.LibVLC("--no-video-title-show", "--quiet")
-                _player = New Vlc.MediaPlayer(_libVlc) With {.EnableHardwareDecoding = True}
-                _videoView = New LibVLCSharp.WinForms.VideoView With {.Dock = DockStyle.Fill, .BackColor = Color.Black, .MediaPlayer = _player}
-                videoHost.Controls.Add(_videoView)
-                cover.BringToFront()
-                Return True
-            Catch ex As Exception
-                _vlcFailed = True
-                cover.Text = Loc.L("ed.nopreview") & Environment.NewLine & ex.Message
-                Return False
-            End Try
-        End Function
-
-        Private Sub ShowBlack()
-            cover.Text = If(_project.AllClips.Any(), "", Loc.L("ed.drop"))
-            cover.Visible = True
-            cover.BringToFront()
-        End Sub
-
-        Private Sub LoadMedia(path As String, seconds As Double, play As Boolean, rate As Single, volume As Integer)
-            If Not EnsurePlayer() Then Return
-            cover.Visible = False
-            Try
-                Dim st = _player.State
-                Dim stopped = st = Vlc.VLCState.Ended OrElse st = Vlc.VLCState.Stopped OrElse st = Vlc.VLCState.Error OrElse st = Vlc.VLCState.NothingSpecial
-                _muteAfterLoad = volume <= 0
-                If Not String.Equals(path, _loadedPath, StringComparison.OrdinalIgnoreCase) OrElse stopped Then
-                    Dim old = _vlcMedia
-                    _vlcMedia = New Vlc.Media(_libVlc, path, Vlc.FromType.FromPath)
-                    _loadedPath = path
-                    _pendingSeekMs = CLng(Math.Max(0, seconds) * 1000)
-                    _pauseWhenPlaying = Not play
-                    _player.Mute = True
-                    _player.Play(_vlcMedia)
-                    old?.Dispose()
-                Else
-                    _pendingSeekMs = -1
-                    _pauseWhenPlaying = False
-                    _player.Time = CLng(Math.Max(0, seconds) * 1000)
-                    _player.SetPause(Not play)
-                    _player.Mute = Not play OrElse _muteAfterLoad
-                End If
-                _player.SetRate(rate)
-                _player.Volume = Math.Max(0, Math.Min(200, volume))
-            Catch ex As Exception
-                lblStatus.Text = ex.Message
-            End Try
-        End Sub
-
-        ''' <summary>Ένταση της προεπισκόπησης για το κλιπ βίντεο (από τον συνδεδεμένο ήχο του).</summary>
-        Private Function PreviewVolume(c As TimelineClip) As Integer
-            Dim a = _project.Linked(c).FirstOrDefault(Function(x) x.Kind = TrackKind.Audio)
-            If a Is Nothing Then Return 0
-            Dim tr = _project.TrackOf(a)
-            If tr Is Nothing OrElse tr.Muted Then Return 0
-            Return CInt(a.Volume * 100)
-        End Function
-
         ''' <summary>Δείχνει το καρέ της γραμμής χρόνου στη θέση t (σε παύση).</summary>
         Private Sub ShowFrameAt(t As Double)
-            RequestProgramFrame()
-            Dim c = TimelineOps.TopVideoAt(_project, t)
-            If c Is Nothing OrElse c.Info Is Nothing Then
-                ShowBlack()
-                Return
-            End If
-            LoadMedia(c.SourcePath, c.SourceTimeAt(t), False, CSng(c.Speed), PreviewVolume(c))
+            monitor.Playhead = t
+            monitor.Project = _project
+            monitor.Revision = _revision
+            monitor.RequestFrame()
+            monitor.InvalidateOverlay()
         End Sub
 
         Private Sub TogglePlay()
@@ -907,44 +949,21 @@ Namespace UI
             StartAt(timeline.Playhead)
         End Sub
 
-        Private Sub StartAt(t As Double, Optional allowLive As Boolean = True)
-            If allowLive AndAlso StartLive(t) Then
-                ' Ο ήχος και ο χρόνος έρχονται από τη ζωντανή ροή· η Πηγή ακολουθεί σιωπηλή.
-                _playClip = Nothing
-                _clock.Reset()
-                FollowSource(t)
-                Return
+        Private Sub StartAt(t As Double)
+            monitor.Project = _project
+            monitor.Revision = _revision
+            If Not monitor.StartLive(t) Then
+                _playing = False
+                btnPlay.Glyph = Icons.Play : btnPlay.Invalidate()
             End If
-            StopLive()
-            Dim c = TimelineOps.TopVideoAt(_project, t)
-            _playClip = c
-            If c Is Nothing OrElse c.Info Is Nothing Then
-                _playClip = Nothing
-                ShowBlack()
-                Try
-                    If _player IsNot Nothing AndAlso _player.IsPlaying Then _player.SetPause(True)
-                Catch
-                End Try
-                _clockBase = t
-                _clock.Restart()
-                Return
-            End If
-            _clock.Reset()
-            LoadMedia(c.SourcePath, c.SourceTimeAt(t), True, CSng(c.Speed), PreviewVolume(c))
         End Sub
 
         Private Sub Pause()
             If Not _playing Then Return
             _playing = False
-            _clock.Reset()
             btnPlay.Glyph = Icons.Play : btnPlay.Invalidate()
-            Dim wasLive = _live
-            StopLive()
-            Try
-                If _player IsNot Nothing AndAlso _player.IsPlaying Then _player.SetPause(True)
-            Catch
-            End Try
-            If wasLive Then ShowFrameAt(timeline.Playhead)
+            monitor.StopLive()
+            ShowFrameAt(timeline.Playhead)
         End Sub
 
         Private Sub SeekTo(t As Double)
@@ -957,53 +976,19 @@ Namespace UI
 
         Private Sub OnTick(sender As Object, e As EventArgs)
             Try
-                If _player IsNot Nothing AndAlso _player.IsPlaying Then
-                    If _pendingSeekMs >= 0 Then
-                        If _pendingSeekMs > 0 Then _player.Time = _pendingSeekMs
-                        _pendingSeekMs = -1
-                    End If
-                    If _pauseWhenPlaying Then
-                        _pauseWhenPlaying = False
-                        _player.SetPause(True)
-                    ElseIf _playing Then
-                        _player.Mute = _muteAfterLoad
-                    End If
-                End If
                 If Not _playing Then Return
-                Dim t As Double
-                If _live Then
-                    Dim st = _progPlayer.State
-                    If st = Vlc.VLCState.Error Then
-                        ' Η ζωντανή ροή απέτυχε: συνέχεια με την Πηγή.
-                        StartAt(timeline.Playhead, False)
-                        Return
-                    End If
-                    If st = Vlc.VLCState.Ended Then
-                        t = _project.Duration
-                    ElseIf _progPlayer.IsPlaying Then
-                        t = _liveFrom + Math.Max(0, _progPlayer.Time) / 1000.0
-                    Else
-                        t = _liveFrom
-                    End If
-                    lblProgState.Text = If(_progPlayer.IsPlaying, "● " & Loc.L("ed.pg.live"), Loc.L("ed.pg.starting"))
-                    lblProgState.ForeColor = If(_progPlayer.IsPlaying, Theme.Success, Theme.Muted)
-                    FollowSource(t)
-                ElseIf _playClip Is Nothing Then
-                    t = _clockBase + _clock.Elapsed.TotalSeconds
-                    If TimelineOps.TopVideoAt(_project, t) IsNot Nothing Then StartAt(t, False)
-                Else
-                    If _player Is Nothing OrElse _pendingSeekMs >= 0 Then Return
-                    Dim ended = _player.State = Vlc.VLCState.Ended
-                    t = If(ended, _playClip.End, _playClip.Start + (_player.Time / 1000.0 - _playClip.SourceIn) / _playClip.Speed)
-                    If ended OrElse t >= _playClip.End - 0.02 Then
-                        t = _playClip.End
-                        StartAt(t, False)
-                    ElseIf TimelineOps.TopVideoAt(_project, t) IsNot _playClip Then
-                        StartAt(t, False)
-                    End If
+                Dim ended As Boolean
+                Dim t = monitor.LiveTime(ended)
+                If t = -2 Then
+                    ' Η ζωντανή ροή απέτυχε.
+                    Pause()
+                    lblStatus.Text = Loc.L("ed.pg.error")
+                    Return
                 End If
-                If t >= _project.Duration - 0.001 Then
+                If t < 0 Then Return
+                If ended OrElse t >= _project.Duration - 0.001 Then
                     t = _project.Duration
+                    timeline.Playhead = t
                     Pause()
                 End If
                 timeline.Playhead = t
@@ -1024,7 +1009,7 @@ Namespace UI
                 Case Keys.Control Or Keys.N : NewProject() : Return True
                 Case Keys.Control Or Keys.I : ImportMedia() : Return True
                 Case Keys.Control Or Keys.E : ExportVideo(False) : Return True
-                Case Keys.Control Or Keys.R : _pvRevision = -1 : RenderProgramFrame() : Return True
+                Case Keys.Control Or Keys.R : monitor.RenderNow() : Return True
             End Select
             If typing Then Return MyBase.ProcessCmdKey(msg, keyData)
             Select Case keyData
@@ -1072,201 +1057,6 @@ Namespace UI
             End While
             Return c
         End Function
-
-        ' ================= Πρόγραμμα (ζωντανή προεπισκόπηση) =================
-
-        Private _pvSource As Project
-        Private _followClip As TimelineClip
-        Private _followSet As Boolean
-
-        Private Function EnsureProgramPlayer() As Boolean
-            If _progPlayer IsNot Nothing Then Return True
-            If Not EnsurePlayer() Then Return False
-            Try
-                _progPlayer = New Vlc.MediaPlayer(_libVlc) With {.EnableHardwareDecoding = True}
-                _progView = New LibVLCSharp.WinForms.VideoView With {.Dock = DockStyle.Fill, .BackColor = Color.Black, .MediaPlayer = _progPlayer}
-                progHost.Controls.Add(_progView)
-                Return True
-            Catch ex As Exception
-                ShowProgramText(Loc.L("ed.nopreview") & Environment.NewLine & ex.Message)
-                Return False
-            End Try
-        End Function
-
-        Private Sub ShowProgramText(text As String)
-            progCover.Text = text
-            progCover.Visible = True
-            progCover.BringToFront()
-            progPic.Visible = False
-            lblProgState.Text = ""
-        End Sub
-
-        ''' <summary>Αντίγραφο του έργου για την προεπισκόπηση (μία φορά ανά αλλαγή). Nothing αν λείπουν αρχεία.</summary>
-        Private Function PreviewProject() As Project
-            If _pvProject IsNot Nothing AndAlso _pvRevision = _revision AndAlso _pvSource Is _project Then Return _pvProject
-            Dim missing = _project.AllClips.Any(Function(c) c.Kind <> TrackKind.Text AndAlso (c.Info Is Nothing OrElse Not File.Exists(c.SourcePath)))
-            If missing Then
-                ShowProgramText(Loc.L("ed.pg.missing"))
-                Return Nothing
-            End If
-            Dim p = _project.Clone()
-            If p.SubtitlePath <> "" Then
-                Try
-                    p.SubtitlePath = If(File.Exists(p.SubtitlePath), SubtitleUtil.PrepareForFfmpeg(p.SubtitlePath, AppPaths.TempDir), "")
-                Catch
-                    p.SubtitlePath = ""
-                End Try
-            End If
-            _pvProject = p : _pvRevision = _revision : _pvSource = _project
-            Return p
-        End Function
-
-        Private Function ProgramSize(live As Boolean) As Integer
-            Dim w = Math.Max(progHost.Width, CInt(progHost.Height * 16 / 9.0))
-            Return Math.Max(320, Math.Min(If(live, 960, 1600), w))
-        End Function
-
-        ''' <summary>Ζητά νέο καρέ για το Πρόγραμμα (με μικρή καθυστέρηση, ώστε το σύρσιμο να μη φορτώνει τον υπολογιστή).</summary>
-        Private Sub RequestProgramFrame()
-            If _live OrElse IsDisposed Then Return
-            frameTimer.Stop()
-            frameTimer.Start()
-        End Sub
-
-        Private Async Sub RenderProgramFrame()
-            If _live OrElse IsDisposed OrElse MainForm.ScreenshotMode Then Return
-            If Not _project.AllClips.Any() Then
-                ShowProgramText(Loc.L("ed.pg.empty"))
-                Return
-            End If
-            If Not AppState.Tools.IsAvailable Then
-                ShowProgramText(Loc.L("ed.pg.noffmpeg"))
-                Return
-            End If
-            Dim p = PreviewProject()
-            If p Is Nothing Then Return
-            _frameCts?.Cancel()
-            Dim cts As New CancellationTokenSource()
-            _frameCts = cts
-            _frameReq += 1
-            Dim req = _frameReq
-            Dim err As String = Nothing
-            Dim b = TimelineRenderer.Build(p, BuiltInPresets.QualityWithLowSize(), "", Array.Empty(Of String)(),
-                                           New RenderOptions With {.Preview = True, .FrameAt = timeline.Playhead, .FrameToStdout = True,
-                                                                   .TempDir = AppPaths.TempDir, .HwDecode = True, .PreviewSize = ProgramSize(False)}, err)
-            If b Is Nothing Then
-                _frameCts = Nothing
-                cts.Dispose()
-                ShowProgramText(Loc.L(err))
-                Return
-            End If
-            lblProgState.Text = Loc.L("ed.pg.rendering")
-            lblProgState.ForeColor = Theme.Muted
-            Try
-                Dim bytes = Await FfmpegRunner.CaptureBytesAsync(AppState.Tools.FfmpegPath, b.Args, cts.Token, 30000)
-                If req <> _frameReq OrElse IsDisposed OrElse _live Then Return
-                Dim bmp As Bitmap
-                Using ms As New MemoryStream(bytes), img = Image.FromStream(ms)
-                    bmp = New Bitmap(img)
-                End Using
-                Dim old = progPic.Image
-                progPic.Image = bmp
-                old?.Dispose()
-                progPic.Visible = True
-                progPic.BringToFront()
-                progCover.Visible = False
-                lblProgState.Text = ""
-            Catch ex As OperationCanceledException
-            Catch ex As Exception
-                If req = _frameReq AndAlso Not IsDisposed Then ShowProgramText(Loc.L("ed.pg.error") & Environment.NewLine & ex.Message)
-            Finally
-                If _frameCts Is cts Then _frameCts = Nothing
-                cts.Dispose()
-            End Try
-        End Sub
-
-        ''' <summary>Ζωντανή απόδοση της γραμμής χρόνου από τη θέση t: ffmpeg σε MPEG-TS, απευθείας στην οθόνη Πρόγραμμα (με ήχο).</summary>
-        Private Function StartLive(t As Double) As Boolean
-            StopLive()
-            If MainForm.ScreenshotMode OrElse Not AppState.Tools.IsAvailable Then Return False
-            Dim p = PreviewProject()
-            If p Is Nothing Then Return False
-            If Not EnsureProgramPlayer() Then Return False
-            Dim err As String = Nothing
-            Dim b = TimelineRenderer.Build(p, BuiltInPresets.QualityWithLowSize(), "", Array.Empty(Of String)(),
-                                           New RenderOptions With {.Preview = True, .LiveStream = True, .LiveFrom = t, .TempDir = AppPaths.TempDir,
-                                                                   .HwDecode = True, .PreviewSize = ProgramSize(True)}, err)
-            If b Is Nothing Then Return False
-            frameTimer.Stop()
-            _frameCts?.Cancel()
-            _frameReq += 1
-            Try
-                Dim psi As New ProcessStartInfo(AppState.Tools.FfmpegPath) With {.UseShellExecute = False, .CreateNoWindow = True,
-                                                                                .RedirectStandardOutput = True, .RedirectStandardError = True}
-                For Each a In b.Args
-                    psi.ArgumentList.Add(a)
-                Next
-                Dim proc = Process.Start(psi)
-                AddHandler proc.ErrorDataReceived, Sub(s, e)
-                                                   End Sub
-                proc.BeginErrorReadLine()
-                _liveProc = proc
-                _liveInput = New Vlc.StreamMediaInput(proc.StandardOutput.BaseStream)
-                _liveMedia = New Vlc.Media(_libVlc, _liveInput, ":demux=ts", ":network-caching=150", ":file-caching=150")
-                _liveFrom = Math.Max(0, Math.Min(t, _project.Duration - 0.05))
-                _live = True
-                _progPlayer.Mute = False
-                _progPlayer.Volume = 100
-                _progPlayer.Play(_liveMedia)
-                progPic.Visible = False
-                progCover.Visible = False
-                _progView.BringToFront()
-                lblProgState.Text = Loc.L("ed.pg.starting")
-                lblProgState.ForeColor = Theme.Muted
-                Return True
-            Catch ex As Exception
-                StopLive()
-                lblStatus.Text = ex.Message
-                Return False
-            End Try
-        End Function
-
-        Private Sub StopLive()
-            _followSet = False
-            If Not _live AndAlso _liveProc Is Nothing AndAlso _liveMedia Is Nothing Then Return
-            _live = False
-            Dim proc = _liveProc
-            _liveProc = Nothing
-            Try
-                If proc IsNot Nothing AndAlso Not proc.HasExited Then proc.Kill(True)
-            Catch
-            End Try
-            Try
-                _progPlayer?.Stop()
-            Catch
-            End Try
-            _liveMedia?.Dispose() : _liveMedia = Nothing
-            _liveInput?.Dispose() : _liveInput = Nothing
-            proc?.Dispose()
-            If Not IsDisposed Then lblProgState.Text = ""
-        End Sub
-
-        ''' <summary>Κατά τη ζωντανή αναπαραγωγή η Πηγή δείχνει (σιωπηλά) το κλιπ κάτω από την κεφαλή.</summary>
-        Private Sub FollowSource(t As Double)
-            Dim c = TimelineOps.TopVideoAt(_project, t)
-            If _followSet AndAlso c Is _followClip Then Return
-            _followSet = True
-            _followClip = c
-            If c Is Nothing OrElse c.Info Is Nothing Then
-                ShowBlack()
-                Try
-                    If _player IsNot Nothing AndAlso _player.IsPlaying Then _player.SetPause(True)
-                Catch
-                End Try
-                Return
-            End If
-            LoadMedia(c.SourcePath, c.SourceTimeAt(t), True, CSng(c.Speed), 0)
-        End Sub
 
         ' ================= Preset εξαγωγής =================
 
@@ -1335,7 +1125,7 @@ Namespace UI
 
         ''' <summary>Αντίγραφο του έργου για το ffmpeg (υπότιτλοι σε προσωρινό UTF-8 αρχείο). Nothing αν λείπουν αρχεία.</summary>
         Private Function PrepareForRender() As Project
-            Dim missing = _project.AllClips.Where(Function(c) c.Kind <> TrackKind.Text AndAlso (c.Info Is Nothing OrElse Not File.Exists(c.SourcePath))).
+            Dim missing = _project.AllClips.Where(Function(c) c.HasSource AndAlso (c.Info Is Nothing OrElse Not File.Exists(c.SourcePath))).
                                             Select(Function(c) c.SourcePath).Distinct().ToList()
             If missing.Count > 0 Then
                 AppState.ShowError(FindForm(), Loc.L("err.missingfiles") & Environment.NewLine & String.Join(Environment.NewLine, missing))
@@ -1358,7 +1148,7 @@ Namespace UI
 
         Private Function DefaultName() As String
             If _projectPath <> "" Then Return _projectPath
-            Dim first = _project.AllClips.FirstOrDefault(Function(c) c.Kind <> TrackKind.Text)
+            Dim first = _project.AllClips.FirstOrDefault(Function(c) c.HasSource)
             Return If(first?.SourcePath, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Fotogramma"))
         End Function
 
@@ -1573,17 +1363,21 @@ Namespace UI
             Dim a = TimelineOps.AddMedia(p, mk("Λίμνη.mp4", 19, True, True), 0)
             TimelineOps.AddMedia(p, mk("Πάρκο.mp4", 12, True, True), 19)
             TimelineOps.Split(p, 8, {a(0)})
-            TimelineOps.Crossfade(p, p.TracksOf(TrackKind.Video)(0), 19, 1)
+            TimelineOps.AddEffect(p, "crossfade", 19)
+            Dim grade = TimelineOps.AddEffect(p, "vintage", 9, Nothing, 7)
+            grade.FadeIn = 1 : grade.FadeOut = 1
             Dim music = TimelineOps.AddMedia(p, mk("Μουσική.mp3", 40, False, True), 0, Nothing, p.TracksOf(TrackKind.Audio)(1))(0)
             music.Volume = 0.4 : music.FadeIn = 2 : music.FadeOut = 3
             Dim v2 = p.AddTrack(TrackKind.Video)
-            TimelineOps.AddMedia(p, mk("Λογότυπο.mov", 4, True, False), 3, v2)
+            Dim logo = TimelineOps.AddMedia(p, mk("Λογότυπο.png", 0, True, False), 3, v2)(0)
+            logo.Scale = 0.25 : logo.PosX = 0.85 : logo.PosY = 0.18
             Dim t = TimelineOps.AddText(p, 1, "Καλοκαίρι 2026", 4)
-            t.FadeIn = 0.5 : t.FadeOut = 0.5
+            t.FadeIn = 0.5 : t.FadeOut = 0.5 : t.Animation = TextAnimation.SlideIn
             p.RangeIn = 2 : p.RangeOut = 24
-            For Each x In {"Λίμνη.mp4", "Πάρκο.mp4", "Μουσική.mp3", "Λογότυπο.mov"}
+            For Each x In {"Λίμνη.mp4", "Πάρκο.mp4", "Μουσική.mp3", "Λογότυπο.png"}
                 Dim info = p.AllClips.First(Function(c) c.SourcePath.EndsWith(x)).Info
-                mediaList.Items.Add(New ListViewItem({x, TimeUtil.ToDisplay(info.Duration, False)}) With {.Tag = info.Path})
+                _media(info.Path) = info
+                AddBinItem(info)
             Next
             _project = p
             timeline.Project = p
@@ -1592,41 +1386,59 @@ Namespace UI
             timeline.Playhead = 6.2
             _revision += 1
             _savedRevision = _revision
-            cover.Text = ""
-            cover.Visible = True
+            monitor.Project = p
+            monitor.Playhead = 6.2
+            monitor.ShowDemoFrame(DemoFrame())
             inspector.ShowFor(_project, timeline.Selection.ToList())
             UpdateUi()
             timeline.ZoomToFit()
         End Sub
 
+        ''' <summary>Εικόνα-δείγμα για τα στιγμιότυπα (χωρίς ffmpeg).</summary>
+        Private Shared Function DemoFrame() As Bitmap
+            Dim bmp As New Bitmap(960, 540)
+            Using g = Graphics.FromImage(bmp)
+                g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias
+                Using b As New Drawing2D.LinearGradientBrush(New Rectangle(0, 0, 960, 540), Color.FromArgb(255, 140, 70), Color.FromArgb(40, 60, 120), 90.0F)
+                    g.FillRectangle(b, 0, 0, 960, 540)
+                End Using
+                Using b As New SolidBrush(Color.FromArgb(255, 230, 160))
+                    g.FillEllipse(b, 600, 120, 140, 140)
+                End Using
+                Using b As New SolidBrush(Color.FromArgb(30, 40, 70))
+                    g.FillPolygon(b, {New Point(0, 540), New Point(0, 380), New Point(220, 250), New Point(420, 390), New Point(620, 300), New Point(960, 420), New Point(960, 540)})
+                End Using
+                Using b As New SolidBrush(Color.FromArgb(60, 110, 160))
+                    g.FillRectangle(b, 0, 440, 960, 100)
+                End Using
+            End Using
+            Return bmp
+        End Function
+
         Friend Sub SelectForDemo(kind As TrackKind)
             timeline.Selection.Clear()
-            Dim c = _project.AllClips.FirstOrDefault(Function(x) x.Kind = kind)
+            Dim c = _project.AllClips.FirstOrDefault(Function(x) x.Kind = kind AndAlso (kind <> TrackKind.Effect OrElse Not Effects.IsTransition(x)))
             If c IsNot Nothing Then timeline.Selection.Add(c)
+            If kind = TrackKind.Text AndAlso c IsNot Nothing Then
+                timeline.Playhead = c.Start + 1
+                monitor.Playhead = timeline.Playhead
+            End If
             timeline.ZoomToFit()
             timeline.Invalidate()
             SelectionChanged()
+        End Sub
+
+        Friend Sub ShowFxListForDemo(show As Boolean)
+            ShowBinPage(show)
         End Sub
 
         Protected Overrides Sub Dispose(disposing As Boolean)
             If disposing Then
                 RemoveHandler AppState.PresetsChanged, _presetsHandler
                 tmr.Stop()
-                frameTimer.Stop()
-                _frameCts?.Cancel()
-                StopLive()
-                Try
-                    _player?.Stop()
-                Catch
-                End Try
-                _progView?.Dispose()
-                _progPlayer?.Dispose()
-                progPic.Image?.Dispose()
-                _videoView?.Dispose()
-                _player?.Dispose()
-                _vlcMedia?.Dispose()
-                _libVlc?.Dispose()
+                monitor.StopLive()
                 _cache.Dispose()
+                thumbs.Dispose()
                 tip.Dispose()
                 exportMenu.Dispose()
             End If

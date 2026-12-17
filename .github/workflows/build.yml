@@ -57,7 +57,7 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Screenshot run failed: $($p.ExitCode)" }
           $n = (Get-ChildItem dist/screenshots -Filter *.png).Count
           Write-Host "$n screenshots"
-          if ($n -lt 28) { throw "Expected 28 screenshots, got $n" }
+          if ($n -lt 32) { throw "Expected 32 screenshots, got $n" }
 
       - name: Show GUI errors
         if: always()

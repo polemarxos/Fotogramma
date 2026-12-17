@@ -160,6 +160,10 @@ Namespace UI
             editor.SelectForDemo(kind)
         End Sub
 
+        Friend Sub ShowEditorFxList(show As Boolean)
+            editor.ShowFxListForDemo(show)
+        End Sub
+
         Private Sub UpdateTitle()
             Text = "Fotogramma " & AppVersion() & "  —  " & editor.DocumentTitle
         End Sub

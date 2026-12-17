@@ -68,5 +68,5 @@ Name: "{group}\{cm:UninstallProgram,Fotogramma}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Fotogramma"; Filename: "{app}\Fotogramma.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Fotogramma.exe"; Description: "{cm:LaunchProgram,Fotogramma}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\Fotogramma.exe"; Flags: nowait; Check: WizardSilent
+Filename: "{app}\Fotogramma.exe"; Description: "{cm:LaunchProgram,Fotogramma}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\Fotogramma.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent
