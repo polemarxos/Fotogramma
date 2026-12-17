@@ -36,8 +36,9 @@ Namespace UI
         Private ReadOnly cover As New Label With {.Dock = DockStyle.Fill, .TextAlign = ContentAlignment.MiddleCenter, .ForeColor = Color.Gray,
                                                   .BackColor = Color.Black, .Tag = "keepcolor", .AllowDrop = True}
         Private _videoView As LibVLCSharp.WinForms.VideoView
-        Private ReadOnly lblTime As New Label With {.AutoSize = True, .Font = New Font("Consolas", 15.0F, FontStyle.Regular), .Margin = New Padding(10, 6, 10, 0)}
-        Private ReadOnly lblPreview As New Label With {.AutoSize = True, .Margin = New Padding(10, 11, 4, 0), .Tag = "keepcolor"}
+        Private ReadOnly lblTime As New Label With {.AutoSize = True, .Font = New Font("Consolas", 14.0F, FontStyle.Regular), .Margin = New Padding(8, 7, 2, 0)}
+        Private ReadOnly lblTotal As New Label With {.AutoSize = True, .Font = New Font("Consolas", 9.5F, FontStyle.Regular), .Margin = New Padding(0, 13, 6, 0), .Tag = "muted"}
+        Private ReadOnly lblPreview As New Label With {.AutoSize = True, .Margin = New Padding(6, 7, 10, 4), .Tag = "keepcolor"}
         Private ReadOnly cbPreset As ComboBox = Combo(260)
         Private ReadOnly pb As New ProgressBar With {.Width = 220, .Height = 14, .Maximum = 1000, .Margin = New Padding(6, 8, 6, 4), .Visible = False}
         Private ReadOnly lblStatus As New Label With {.AutoSize = True, .Margin = New Padding(6, 7, 6, 4), .Tag = "muted"}
@@ -175,7 +176,7 @@ Namespace UI
                 IconBtn(Icons.ChevronRight, Loc.L("ed.tp.nextframe"), Sub() StepFrame(1), tip, 11),
                 IconBtn(Icons.ChevronRight, Loc.L("ed.tp.nextedit"), Sub() JumpEdit(1), tip),
                 IconBtn(Icons.Next, Loc.L("ed.tp.end"), Sub() SeekTo(_project.Duration), tip),
-                lblTime, lblPreview)
+                lblTime, lblTotal)
             transport.WrapContents = False
             transport.Padding = New Padding(4, 4, 4, 2)
             Dim previewArea As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 2}
@@ -242,7 +243,7 @@ Namespace UI
 
             btnCancel = IconBtn(Icons.Cancel, Loc.L("common.cancel"), Sub() _cts?.Cancel(), tip, 12)
             btnCancel.Visible = False
-            Dim statusBar = Flow(pb, btnCancel, lblStatus)
+            Dim statusBar = Flow(lblPreview, pb, btnCancel, lblStatus)
             statusBar.WrapContents = False
             statusBar.Dock = DockStyle.Bottom
 
@@ -406,7 +407,8 @@ Namespace UI
 
         Private Sub UpdateTime()
             Dim fps = If(_project.Fps > 0, _project.Fps, 30)
-            lblTime.Text = Timecode(timeline.Playhead, fps) & "  /  " & Timecode(_project.Duration, fps)
+            lblTime.Text = Timecode(timeline.Playhead, fps)
+            lblTotal.Text = "/ " & Timecode(_project.Duration, fps)
         End Sub
 
         ''' <summary>Χρονοκωδικός ΩΩ:ΛΛ:ΔΔ:ΚΚ (το τελευταίο είναι καρέ).</summary>
