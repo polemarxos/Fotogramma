@@ -79,8 +79,10 @@ Public Class EffectsTests
         TimelineOps.AddEffect(p, "vignette", 2)
         Assert.Equal(3, p.TracksOf(TrackKind.Effect).Count)
         Assert.Equal("FX3", p.TrackName(p.TracksOf(TrackKind.Effect)(2)))
-        ' Μετάβαση χωρίς σημείο κοπής: δεν μπαίνει
-        Assert.Null(TimelineOps.AddEffect(p, "crossfade", 1))
+        ' Μετάβαση χωρίς σημείο κοπής: πάει στην αρχή του βίντεο (είσοδος από μαύρο)
+        Dim edgeFx = TimelineOps.AddEffect(p, "crossfade", 1)
+        Assert.Equal(0, edgeFx.Start, 3)
+        Assert.True(TimelineOps.EdgeOf(p, edgeFx).Value.IsIn)
         ' Παλιά έργα χωρίς FX αποκτούν FX1
         Dim json = p.ToJson().Replace("""Effect""", """Text""")
         Assert.NotEmpty(Project.FromJson(json).TracksOf(TrackKind.Effect))
