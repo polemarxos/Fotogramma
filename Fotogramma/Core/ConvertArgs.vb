@@ -66,6 +66,54 @@ Namespace Core
             End Function
     End Class
 
+    ''' <summary>Επιλογή ήχου για ένα αρχείο της μαζικής μετατροπής: ποια κανάλια ήχου (γλώσσες) μένουν, με τη σειρά τους.</summary>
+    Public Class AudioChoice
+        ''' <summary>Δείκτες ροών ήχου που μένουν· ο πρώτος γίνεται ο προεπιλεγμένος στο νέο αρχείο.</summary>
+        Public Property Keep As New List(Of Integer)
+
+        Public Function Clone() As AudioChoice
+            Return New AudioChoice With {.Keep = New List(Of Integer)(Keep)}
+        End Function
+
+        Public Shared Function FromPreset(info As MediaInfo, p As Preset) As AudioChoice
+            Dim c As New AudioChoice
+            If p.AudioCodec = AudioCodecKind.None OrElse p.AudioTracks = TrackSelection.None Then Return c
+            Dim a = info.AudioStreams
+            ' Ο «πρώτος» = ο προεπιλεγμένος του αρχείου, αλλιώς ο πρώτος στη σειρά.
+            Dim first = If(a.FirstOrDefault(Function(x) x.IsDefault), a.FirstOrDefault())
+            If p.AudioTracks = TrackSelection.All Then
+                c.Keep.AddRange(a.Select(Function(x) x.Index))
+            ElseIf first IsNot Nothing Then
+                c.Keep.Add(first.Index)
+            End If
+            Return c
+        End Function
+
+        ''' <summary>Ίδια επιλογή σε άλλο αρχείο, ταιριάζοντας γλώσσα (και σειρά μέσα στη γλώσσα) ή θέση.</summary>
+        Public Shared Function MapTo(src As MediaInfo, c As AudioChoice, dst As MediaInfo) As AudioChoice
+            Dim r As New AudioChoice
+            For Each k In c.Keep
+                Dim m = MapStream(src.AudioStreams, k, dst.AudioStreams)
+                If m >= 0 AndAlso Not r.Keep.Contains(m) Then r.Keep.Add(m)
+            Next
+            Return r
+        End Function
+
+        Friend Shared Function MapStream(srcList As List(Of StreamInfo), index As Integer, dstList As List(Of StreamInfo)) As Integer
+            Dim s = srcList.FirstOrDefault(Function(x) x.Index = index)
+            If s Is Nothing Then Return -1
+            Dim lang = s.Language
+            If lang <> "" AndAlso lang <> "und" Then
+                Dim nth = srcList.Where(Function(x) x.Language = lang).ToList().IndexOf(s)
+                Dim same = dstList.Where(Function(x) x.Language = lang).ToList()
+                If same.Count > 0 Then Return same(Math.Min(nth, same.Count - 1)).Index
+                Return -1
+            End If
+            Dim d = dstList.FirstOrDefault(Function(x) x.KindIndex = s.KindIndex)
+            Return If(d Is Nothing, -1, d.Index)
+        End Function
+    End Class
+
     ''' <summary>Χτίζει τα ορίσματα του ffmpeg για μετατροπή αρχείου με ένα preset.</summary>
     Public Module ConvertArgs
 
@@ -76,7 +124,8 @@ Namespace Core
         End Function
 
         Public Function Build(info As MediaInfo, p As Preset, outputPath As String, availableEncoders As ICollection(Of String),
-                              Optional cropValue As String = "", Optional subs As SubtitleChoice = Nothing) As BuildResult
+                              Optional cropValue As String = "", Optional subs As SubtitleChoice = Nothing,
+                              Optional audio As AudioChoice = Nothing) As BuildResult
             Dim r As New BuildResult
             p = AdaptForHdr(info, p, r)
             Dim a = r.Args
@@ -105,10 +154,18 @@ Namespace Core
                 ' Με κάψιμο υπότιτλου-εικόνας η εικόνα βγαίνει από filter_complex ([vout]).
                 a.AddRange({"-map", If(burnImage, "[vout]", vIdx)})
             End If
-            Dim wantAudio = p.AudioCodec <> AudioCodecKind.None AndAlso p.AudioTracks <> TrackSelection.None AndAlso info.HasAudio
-            If wantAudio Then
-                a.AddRange({"-map", If(p.AudioTracks = TrackSelection.All, "0:a?", "0:a:0?")})
+            Dim keptAudio As List(Of StreamInfo)
+            If audio Is Nothing Then
+                Dim wantAny = p.AudioCodec <> AudioCodecKind.None AndAlso p.AudioTracks <> TrackSelection.None AndAlso info.HasAudio
+                keptAudio = If(wantAny, If(p.AudioTracks = TrackSelection.All, info.AudioStreams, info.AudioStreams.Take(1).ToList()), New List(Of StreamInfo)())
+            Else
+                keptAudio = audio.Keep.Select(Function(i) info.AudioStreams.FirstOrDefault(Function(x) x.Index = i)).Where(Function(x) x IsNot Nothing).ToList()
+                If p.AudioCodec = AudioCodecKind.None Then keptAudio.Clear()
             End If
+            Dim wantAudio = keptAudio.Count > 0
+            For Each s In keptAudio
+                a.AddRange({"-map", "0:" & s.Index.ToString(CultureInfo.InvariantCulture)})
+            Next
             Dim subCodec = ""
             Dim keep = If(audioOnly, New List(Of StreamInfo)(), info.Subtitles.Where(Function(x) subs.Keep.Contains(x.Index)).ToList())
             If keep.Count > 0 Then
@@ -182,7 +239,13 @@ Namespace Core
 
             ' --- ήχος ---
             If wantAudio Then
-                a.AddRange(AudioArgs(p, info))
+                a.AddRange(AudioArgs(p, info, keptAudio))
+                ' Ο πρώτος ήχος είναι ο προεπιλεγμένος (αυτόν παίζουν οι συσκευές)· οι άλλοι όχι.
+                If keptAudio.Count > 1 OrElse audio IsNot Nothing Then
+                    For i = 0 To keptAudio.Count - 1
+                        a.AddRange({"-disposition:a:" & i.ToString(CultureInfo.InvariantCulture), If(i = 0, "default", "0")})
+                    Next
+                End If
             Else
                 a.Add("-an")
             End If
@@ -269,10 +332,15 @@ Namespace Core
             Return New List(Of String) From {"-color_primaries", prim, "-color_trc", trc, "-colorspace", space}
         End Function
 
-        Public Function AudioArgs(p As Preset, info As MediaInfo) As List(Of String)
+        Public Function AudioArgs(p As Preset, info As MediaInfo, Optional kept As List(Of StreamInfo) = Nothing) As List(Of String)
             Dim a As New List(Of String)
-            Dim srcCodecs = info.Streams.Where(Function(s) s.Kind = "audio").Select(Function(s) s.Codec).Distinct().ToList()
-            If p.AudioTracks = TrackSelection.First Then srcCodecs = srcCodecs.Take(1).ToList()
+            Dim srcCodecs As List(Of String)
+            If kept IsNot Nothing Then
+                srcCodecs = kept.Select(Function(s) s.Codec).Distinct().ToList()
+            Else
+                srcCodecs = info.Streams.Where(Function(s) s.Kind = "audio").Select(Function(s) s.Codec).Distinct().ToList()
+                If p.AudioTracks = TrackSelection.First Then srcCodecs = srcCodecs.Take(1).ToList()
+            End If
             Dim wanted = AudioCodecName(p.AudioCodec)
             If p.AudioCodec = AudioCodecKind.Copy OrElse
                (p.AudioCopyIfSame AndAlso srcCodecs.Count = 1 AndAlso SameAudioCodec(srcCodecs(0), p.AudioCodec)) Then

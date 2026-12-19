@@ -176,7 +176,7 @@ Public Class ConvertArgsTests
         Assert.Contains("-profile:v main10 -pix_fmt p010le", s)
         Assert.Contains("bwdif=mode=send_frame:parity=auto:deint=interlaced,crop=3840:1600:0:280,scale=w=1920:h=1080:force_original_aspect_ratio=decrease", s)
         Assert.Contains("-c:a aac -b:a 160k -ac 2", s)
-        Assert.Contains("-map 0:a:0?", s)
+        Assert.Contains("-map 0:1", s)
         Assert.Contains("-tag:v hvc1", s)
         Assert.Contains("-fps_mode passthrough", s)
         Assert.Contains("-map_chapters 0", s)

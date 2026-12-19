@@ -189,3 +189,46 @@ Public Class LanguageNameTests
         Assert.Equal("", StreamInfo.LanguageName("zzz"))
     End Sub
 End Class
+
+Public Class AudioChoiceTests
+    Private Shared Function Info() As MediaInfo
+        Dim m As New MediaInfo With {.Path = "x.mkv", .Duration = 100}
+        m.Streams.Add(New StreamInfo With {.Index = 0, .Kind = "video", .Codec = "h264"})
+        m.Streams.Add(New StreamInfo With {.Index = 1, .Kind = "audio", .Codec = "eac3", .Language = "eng", .KindIndex = 0, .IsDefault = True, .Channels = 6})
+        m.Streams.Add(New StreamInfo With {.Index = 2, .Kind = "audio", .Codec = "aac", .Language = "ell", .KindIndex = 1, .Channels = 2})
+        m.Streams.Add(New StreamInfo With {.Index = 3, .Kind = "audio", .Codec = "aac", .Language = "fre", .KindIndex = 2, .Channels = 2})
+        Return m
+    End Function
+
+    ''' <summary>Μένουν μόνο οι επιλεγμένες γλώσσες, με τη σειρά επιλογής· ο πρώτος γίνεται προεπιλεγμένος.</summary>
+    <Fact>
+    Public Sub KeepsChosenLanguagesInOrder()
+        Dim p = BuiltInPresets.All(True)(1)
+        Dim c As New AudioChoice
+        c.Keep.AddRange({2, 1})   ' ελληνικά πρώτα, μετά αγγλικά
+        Dim s = String.Join(" ", ConvertArgs.Build(Info(), p, "o.mp4", New String() {}, "", Nothing, c).Args)
+        Assert.Contains("-map 0:2 -map 0:1", s)
+        Assert.DoesNotContain("0:3", s)
+        Assert.Contains("-disposition:a:0 default -disposition:a:1 0", s)
+        ' Κανένας ήχος
+        Dim none = String.Join(" ", ConvertArgs.Build(Info(), p, "o.mp4", New String() {}, "", Nothing, New AudioChoice()).Args)
+        Assert.Contains(" -an ", none)
+        ' Προεπιλογή preset «πρώτος» = ο προεπιλεγμένος του αρχείου
+        Dim first = p.Clone() : first.AudioTracks = TrackSelection.First
+        Assert.Equal({1}, AudioChoice.FromPreset(Info(), first).Keep.ToArray())
+        Dim all = p.Clone() : all.AudioTracks = TrackSelection.All
+        Assert.Equal({1, 2, 3}, AudioChoice.FromPreset(Info(), all).Keep.ToArray())
+    End Sub
+
+    <Fact>
+    Public Sub MapsAudioByLanguage()
+        Dim src = Info()
+        Dim dst As New MediaInfo With {.Path = "y.mkv"}
+        dst.Streams.Add(New StreamInfo With {.Index = 0, .Kind = "video"})
+        dst.Streams.Add(New StreamInfo With {.Index = 1, .Kind = "audio", .Language = "ell", .KindIndex = 0})
+        dst.Streams.Add(New StreamInfo With {.Index = 2, .Kind = "audio", .Language = "eng", .KindIndex = 1})
+        Dim c As New AudioChoice
+        c.Keep.AddRange({2, 1})
+        Assert.Equal({1, 2}, AudioChoice.MapTo(src, c, dst).Keep.ToArray())
+    End Sub
+End Class

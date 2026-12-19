@@ -176,7 +176,9 @@ Namespace UI
                 File.WriteAllText(el, "1" & vbLf & "00:00:01,000 --> 00:00:04,000" & vbLf & "ΓΕΙΑ ΣΟΥ ΚΟΣΜΕ" & vbLf & vbLf & "2" & vbLf & "00:00:05,000 --> 00:00:07,000" & vbLf & "Δεύτερη ατάκα" & vbLf & vbLf, New System.Text.UTF8Encoding(False))
                 File.WriteAllText(en, "1" & vbLf & "00:00:01,000 --> 00:00:04,000" & vbLf & "HELLO WORLD" & vbLf & vbLf, New System.Text.UTF8Encoding(False))
                 Dim r = FfmpegRunner.CaptureAsync(AppState.Tools.FfmpegPath, New List(Of String) From {"-y", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=8", "-i", el, "-i", en,
-                        "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-preset", "ultrafast", "-c:s", "srt", "-metadata:s:s:0", "language=ell", "-metadata:s:s:1", "language=eng", mkv},
+                        "-f", "lavfi", "-i", "sine=f=440:d=8", "-f", "lavfi", "-i", "sine=f=660:d=8",
+                        "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-map", "4", "-c:v", "libx264", "-preset", "ultrafast", "-c:s", "srt", "-c:a", "aac",
+                        "-metadata:s:s:0", "language=ell", "-metadata:s:s:1", "language=eng", "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=ell", mkv},
                         Threading.CancellationToken.None).GetAwaiter().GetResult()
                 f.SelectTab(False)
                 Dim b = f.BatchForTest
@@ -191,32 +193,30 @@ Namespace UI
                 _log.Add(If(job.Info IsNot Nothing AndAlso job.Info.Subtitles.Count = 2 AndAlso cell <> "", "PASS", "FAIL") & " batch subtitles column: " & cell)
                 If job.Info Is Nothing OrElse job.Info.Subtitles.Count <> 2 Then _fails += 1 : Return
                 ScreenShot(f, dir, "uitest_batch_subs")
-                Using dlg As New SubtitleDialog(job.Info, AppState.Presets.First(), Nothing, 0)
-                    dlg.StartPosition = FormStartPosition.Manual
-                    dlg.Location = f.Location
-                    dlg.TopMost = True
-                    dlg.Show(f)
-                    sw.Restart()
-                    While dlg.CueCountForTest = 0 AndAlso sw.Elapsed.TotalSeconds < 30
-                        Application.DoEvents() : Thread.Sleep(50)
-                    End While
-                    dlg.SelectCueForTest(0)
-                    sw.Restart()
-                    While Not dlg.HasFrameForTest AndAlso sw.Elapsed.TotalSeconds < 30
-                        Application.DoEvents() : Thread.Sleep(50)
-                    End While
-                    Pump(f)
-                    Dim ok = dlg.CueCountForTest = 2 AndAlso dlg.HasFrameForTest
-                    _log.Add(If(ok, "PASS", "FAIL") & " subtitle dialog: cues=" & dlg.CueCountForTest & " frame=" & dlg.HasFrameForTest)
-                    If Not ok Then _fails += 1
-                    Using bmp As New Bitmap(dlg.Width, dlg.Height)
-                        Using g = Graphics.FromImage(bmp)
-                            g.CopyFromScreen(dlg.Location, Point.Empty, dlg.Size)
-                        End Using
-                        bmp.Save(Path.Combine(dir, "uitest_subs_dialog.png"), Imaging.ImageFormat.Png)
-                    End Using
-                    dlg.Close()
-                End Using
+                ' Καρτέλα «Υπότιτλοι» στις ρυθμίσεις μετατροπής
+                b.SelectJobForTest(job)
+                b.ShowSettingsTab(1)
+                Dim sp = b.SubsPanelForTest
+                sw.Restart()
+                While Not sp.HasFrameForTest AndAlso sw.Elapsed.TotalSeconds < 40
+                    Application.DoEvents() : Thread.Sleep(50)
+                End While
+                Pump(f)
+                Dim okS = sp.CueCountForTest = 2 AndAlso sp.HasFrameForTest
+                _log.Add(If(okS, "PASS", "FAIL") & " subtitles tab: cues=" & sp.CueCountForTest & " frame=" & sp.HasFrameForTest)
+                If Not okS Then _fails += 1
+                sp.SetForTest(False, job.Info.Subtitles(0).Index)
+                Pump(f)
+                _log.Add("    subs cell after change: " & b.SubsCellForTest(job))
+                ScreenShot(f, dir, "uitest_batch_subs_tab")
+                ' Καρτέλα «Ήχος»
+                b.ShowSettingsTab(2)
+                Pump(f)
+                Dim okA = b.AudioPanelForTest.TrackCountForTest = 2 AndAlso b.AudioCellForTest(job) <> ""
+                _log.Add(If(okA, "PASS", "FAIL") & " audio tab: tracks=" & b.AudioPanelForTest.TrackCountForTest & " cell=" & b.AudioCellForTest(job))
+                If Not okA Then _fails += 1
+                ScreenShot(f, dir, "uitest_batch_audio_tab")
+                b.ShowSettingsTab(0)
             Catch ex As Exception
                 _fails += 1
                 _log.Add("FAIL subtitle test: " & ex.ToString())

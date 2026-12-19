@@ -28,6 +28,8 @@ Namespace UI
         Public Property Runner As FfmpegRunner
         ''' <summary>Επιλογή υποτίτλων του χρήστη· Nothing = ο κανόνας του preset.</summary>
         Public Property Subs As SubtitleChoice
+        ''' <summary>Επιλογή καναλιών ήχου του χρήστη· Nothing = ο κανόνας του preset.</summary>
+        Public Property Audio As AudioChoice
     End Class
 
     ''' <summary>Καρτέλα μαζικής μετατροπής.</summary>
@@ -93,8 +95,10 @@ Namespace UI
             lv.Columns.Add(Loc.L("batch.col.status"), 150)
             lv.Columns.Add(Loc.L("batch.col.progress"), 140)
             lv.Columns.Add(Loc.L("batch.col.output"), 260)
-            lv.Columns.Add(Loc.L("batch.col.subs"), 170)
-            lv.Columns(6).DisplayIndex = 3   ' δίπλα στο «Βίντεο»
+            lv.Columns.Add(Loc.L("batch.col.subs"), 150)
+            lv.Columns.Add(Loc.L("batch.col.audio"), 150)
+            lv.Columns(6).DisplayIndex = 3   ' δίπλα στο «Πηγή»
+            lv.Columns(7).DisplayIndex = 4
             AddHandler lv.DrawColumnHeader, AddressOf DrawHeader
             AddHandler lv.DrawItem, Sub(s, e) e.DrawDefault = False
             AddHandler lv.DrawSubItem, AddressOf DrawSubItem
@@ -104,22 +108,25 @@ Namespace UI
                                        If e.KeyCode = Keys.Delete Then RemoveSelected()
                                    End Sub
             AddHandler lv.DoubleClick, AddressOf ShowJobDetails
-            ' Κλικ στη στήλη «Υπότιτλοι» ή δεξί κλικ → «Υπότιτλοι…»
+            ' Κλικ στη στήλη «Υπότιτλοι»/«Ήχος» → η αντίστοιχη καρτέλα των ρυθμίσεων· δεξί κλικ → μενού.
             AddHandler lv.MouseUp, Sub(s, e)
                                        Dim hit = lv.HitTest(e.Location)
                                        If hit.Item Is Nothing Then Return
                                        Dim job = DirectCast(hit.Item.Tag, BatchJob)
-                                       If e.Button = MouseButtons.Left AndAlso hit.SubItem IsNot Nothing AndAlso hit.Item.SubItems.IndexOf(hit.SubItem) = SubsCol Then
-                                           If job.Info IsNot Nothing AndAlso job.Info.Subtitles.Count > 0 Then EditSubtitles(job)
+                                       Dim col = If(hit.SubItem Is Nothing, -1, hit.Item.SubItems.IndexOf(hit.SubItem))
+                                       If e.Button = MouseButtons.Left Then
+                                           If col = SubsCol Then ShowSettingsTab(1)
+                                           If col = AudioCol Then ShowSettingsTab(2)
                                        ElseIf e.Button = MouseButtons.Right Then
                                            Dim m As New ContextMenuStrip
-                                           Dim it = m.Items.Add(Loc.L("subs.menu"), Nothing, Sub() EditSubtitles(job))
-                                           it.Enabled = job.Info IsNot Nothing AndAlso job.Info.Subtitles.Count > 0 AndAlso job.Status <> JobStatus.Running
+                                           m.Items.Add(Loc.L("subs.menu"), Nothing, Sub() ShowSettingsTab(1))
+                                           m.Items.Add(Loc.L("audio.menu"), Nothing, Sub() ShowSettingsTab(2))
                                            m.Items.Add(Loc.L("batch.details"), Nothing, Sub() ShowJobDetails(Nothing, EventArgs.Empty))
                                            Theme.Apply(m)
                                            m.Show(lv, e.Location)
                                        End If
                                    End Sub
+            AddHandler lv.SelectedIndexChanged, Sub() BindTrackPanels()
 
             btnAddFiles = Btn(Loc.L("batch.addfiles"), AddressOf AddFilesClick)
             btnAddFolder = Btn(Loc.L("batch.addfolder"), AddressOf AddFolderClick)
@@ -186,7 +193,33 @@ Namespace UI
             AddRow(grid, "HDR", Flow(chkHdr, lblHdr))
             AddRow(grid, Loc.L("batch.output"), Flow(txtOut, Btn("…", AddressOf BrowseOut), Lbl(Loc.L("batch.parallel")), numParallel,
                                                       Btn(Loc.L("batch.saveaspreset"), AddressOf SaveAsPresetClick)))
-            Dim settingsBox = Group(Loc.L("batch.settings"), grid)
+            ' Καρτέλες: Γενικά | Υπότιτλοι | Ήχος (οι δύο τελευταίες για το επιλεγμένο αρχείο).
+            Dim tabTip As New ToolTip()
+            btnTabGeneral = DirectCast(Btn(Loc.L("batch.tab.general"), Sub() ShowSettingsTab(0), False, tabTip, Loc.L("batch.tab.general"), Icons.Settings), IconButton)
+            btnTabSubs = DirectCast(Btn(Loc.L("batch.tab.subs"), Sub() ShowSettingsTab(1), False, tabTip, Loc.L("batch.tab.subs.tip"), Icons.Font), IconButton)
+            btnTabAudio = DirectCast(Btn(Loc.L("batch.tab.audio"), Sub() ShowSettingsTab(2), False, tabTip, Loc.L("batch.tab.audio.tip"), Icons.Music), IconButton)
+            Dim tabs = Flow(btnTabGeneral, btnTabSubs, btnTabAudio)
+            subsPanel.Visible = False
+            audioPanel.Visible = False
+            subsPanel.Dock = DockStyle.Fill
+            audioPanel.Dock = DockStyle.Fill
+            AddHandler subsPanel.Changed, Sub(j) TracksChanged()
+            AddHandler audioPanel.Changed, Sub(j) TracksChanged()
+            AddHandler subsPanel.ApplyAllRequested, AddressOf ApplySubsToAll
+            AddHandler audioPanel.ApplyAllRequested, AddressOf ApplyAudioToAll
+            grid.Dock = DockStyle.Top
+            settingsHost.Controls.Add(subsPanel)
+            settingsHost.Controls.Add(audioPanel)
+            settingsHost.Controls.Add(grid)
+            Dim settingsContent As New TableLayoutPanel With {.ColumnCount = 1, .RowCount = 2}
+            settingsContent.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+            settingsContent.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
+            settingsContent.Controls.Add(tabs, 0, 0)
+            settingsContent.Controls.Add(settingsHost, 0, 1)
+            settingsHost.Dock = DockStyle.Fill
+            Dim settingsBox = Group(Loc.L("batch.settings"), settingsContent)
+            _settingsBox = settingsBox
+            _grid = grid
 
             btnStart = Btn(Loc.L("batch.start"), AddressOf StartClick, True)
             btnPause = Btn(Loc.L("batch.pause"), AddressOf PauseClick)
@@ -216,6 +249,7 @@ Namespace UI
             ' το ύψος ορίζεται από το πραγματικό πλάτος.
             settingsBox.AutoSize = False
             AddHandler settingsBox.SizeChanged, Sub() FitSettingsBox(settingsBox, grid)
+            ShowSettingsTab(0)
             AddHandler lv.ClientSizeChanged, Sub() FitLastColumn()
 
             _presetsHandler = Sub(s, e) If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(Sub() LoadPresets()) Else If Not IsDisposed Then LoadPresets()
@@ -236,21 +270,23 @@ Namespace UI
                 Dim inner = box.ClientSize.Width - box.Padding.Horizontal
                 If inner > 50 Then
                     Dim h = grid.GetPreferredSize(New Size(inner, 0)).Height
+                    ' Υπότιτλοι/Ήχος: λίστες και καρέ χρειάζονται περισσότερο ύψος (η λίστα αρχείων μικραίνει).
+                    If _tab > 0 Then h = Math.Max(h, Math.Min(340, Math.Max(220, (Height - 160) \ 2)))
                     Dim header = If(box.Controls.Count > 0, box.Controls(0).Height + 10, 0)
-                    box.Height = h + header + box.Padding.Vertical + 6
+                    Dim tabsH = If(btnTabGeneral IsNot Nothing, btnTabGeneral.Height + 10, 0)
+                    box.Height = h + header + tabsH + box.Padding.Vertical + 6
                 End If
             Finally
                 _fitting = False
             End Try
         End Sub
 
+        ''' <summary>Η τελευταία ΕΜΦΑΝΙΖΟΜΕΝΗ στήλη (Έξοδος) γεμίζει το υπόλοιπο πλάτος.</summary>
         Private Sub FitLastColumn()
             If lv.Columns.Count = 0 Then Return
-            Dim others = 0
-            For i = 0 To lv.Columns.Count - 2
-                others += lv.Columns(i).Width
-            Next
-            lv.Columns(lv.Columns.Count - 1).Width = Math.Max(120, lv.ClientSize.Width - others - 2)
+            Dim last = lv.Columns.Cast(Of ColumnHeader)().OrderBy(Function(c) c.DisplayIndex).Last()
+            Dim others = lv.Columns.Cast(Of ColumnHeader)().Where(Function(c) c IsNot last).Sum(Function(c) c.Width)
+            last.Width = Math.Max(120, lv.ClientSize.Width - others - 2)
         End Sub
 
         ''' <summary>Δείγμα λίστας για τα στιγμιότυπα του CI (χωρίς αρχεία).</summary>
@@ -263,6 +299,23 @@ Namespace UI
                 Return _jobs
             End Get
         End Property
+        Friend ReadOnly Property SubsPanelForTest As SubtitlePanel
+            Get
+                Return subsPanel
+            End Get
+        End Property
+        Friend ReadOnly Property AudioPanelForTest As AudioPanel
+            Get
+                Return audioPanel
+            End Get
+        End Property
+        Friend Sub SelectJobForTest(job As BatchJob)
+            lv.SelectedItems.Clear()
+            job.Item.Selected = True
+        End Sub
+        Friend Function AudioCellForTest(job As BatchJob) As String
+            Return job.Item.SubItems(AudioCol).Text
+        End Function
         Friend Function SubsCellForTest(job As BatchJob) As String
             Return job.Item.SubItems(SubsCol).Text
         End Function
@@ -275,7 +328,7 @@ Namespace UI
                 info.Streams.Add(New StreamInfo With {.Kind = "video", .Codec = "h264"})
                 Dim job As New BatchJob With {.Path = info.Path, .Info = info, .Status = d.Item2, .Progress = d.Item3,
                                               .OutputPath = If(d.Item2 = JobStatus.Waiting, "", "C:\Videos\" & IO.Path.GetFileNameWithoutExtension(d.Item1) & "_fotogramma.mp4")}
-                job.Item = New ListViewItem({d.Item1, TimeUtil.ToDisplay(d.Item4, False), "1920×1080 h264", "", "", "", ""}) With {.Tag = job}
+                job.Item = New ListViewItem({d.Item1, TimeUtil.ToDisplay(d.Item4, False), "1920×1080 h264", "", "", "", "", ""}) With {.Tag = job}
                 _jobs.Add(job)
                 lv.Items.Add(job.Item)
                 RefreshJob(job)
@@ -621,7 +674,7 @@ Namespace UI
             For Each f In files
                 If _jobs.Any(Function(j) String.Equals(j.Path, f, StringComparison.OrdinalIgnoreCase) AndAlso j.Status = JobStatus.Waiting) Then Continue For
                 Dim job As New BatchJob With {.Path = f}
-                job.Item = New ListViewItem({Path.GetFileName(f), "", "", Loc.L("job.waiting"), "", "", ""}) With {.Tag = job, .ToolTipText = f}
+                job.Item = New ListViewItem({Path.GetFileName(f), "", "", Loc.L("job.waiting"), "", "", "", ""}) With {.Tag = job, .ToolTipText = f}
                 _jobs.Add(job)
                 lv.Items.Add(job.Item)
                 added += 1
@@ -746,7 +799,8 @@ Namespace UI
                 Return
             End If
             Dim color = Theme.Fore
-            If e.ColumnIndex = SubsCol AndAlso job?.Info IsNot Nothing AndAlso job.Info.Subtitles.Count > 0 Then color = Theme.Highlight   ' πατιέται
+            If (e.ColumnIndex = SubsCol AndAlso job?.Info IsNot Nothing AndAlso job.Info.Subtitles.Count > 0) OrElse
+               (e.ColumnIndex = AudioCol AndAlso job?.Info IsNot Nothing AndAlso job.Info.AudioStreams.Count > 1) Then color = Theme.Highlight   ' πατιέται
             If e.ColumnIndex = 3 AndAlso job IsNot Nothing Then
                 Select Case job.Status
                     Case JobStatus.Done : color = Theme.Success
@@ -779,45 +833,112 @@ Namespace UI
 
         Private Sub RefreshSubsCells()
             For Each j In _jobs
-                If j.Item?.ListView Is Nothing OrElse j.Item.SubItems.Count <= SubsCol Then Continue For
+                If j.Item?.ListView Is Nothing OrElse j.Item.SubItems.Count <= AudioCol Then Continue For
                 Dim t = SubsCellText(j)
                 If j.Item.SubItems(SubsCol).Text <> t Then j.Item.SubItems(SubsCol).Text = t
+                Dim a = AudioCellText(j)
+                If j.Item.SubItems(AudioCol).Text <> a Then j.Item.SubItems(AudioCol).Text = a
             Next
+            ' Το επιλεγμένο αρχείο μόλις διαβάστηκε (ffprobe) ή άλλαξε preset: ανανέωση της καρτέλας.
+            If _tab > 0 AndAlso (_bindPending OrElse _boundPreset IsNot TryCast(cbPreset.SelectedItem, Preset)) Then BindTrackPanels()
+            If lv.SelectedItems.Count = 1 Then UpdateTabTitles(DirectCast(lv.SelectedItems(0).Tag, BatchJob))
         End Sub
 
-        Private Async Sub EditSubtitles(job As BatchJob)
-            If job Is Nothing OrElse job.Status = JobStatus.Running OrElse job.Status = JobStatus.Analyzing Then Return
-            If Not AppState.Tools.IsAvailable Then
-                AppState.ShowError(FindForm(), Loc.L("err.noffmpeg"))
-                Return
-            End If
-            Try
-                If job.Info Is Nothing Then job.Info = Await AppState.Tools.ProbeAsync(job.Path, CancellationToken.None)
-            Catch ex As Exception
-                AppState.ShowError(FindForm(), ex.Message)
-                Return
-            End Try
-            If job.Info.Subtitles.Count = 0 Then Return
-            Dim p = EffectivePreset()
-            If p Is Nothing Then Return
-            Dim others = _jobs.Where(Function(j) j IsNot job AndAlso j.Status <> JobStatus.Running AndAlso j.Status <> JobStatus.Analyzing).ToList()
-            Using dlg As New SubtitleDialog(job.Info, p, job.Subs, others.Count)
-                If dlg.ShowDialog(FindForm()) <> DialogResult.OK OrElse dlg.Result Is Nothing Then Return
-                job.Subs = dlg.Result
-                AppLog.Write("subs: " & Path.GetFileName(job.Path) & " keep=" & String.Join(",", job.Subs.Keep) & " burn=" & job.Subs.BurnIn)
-                If dlg.ApplyToAll Then
-                    For Each o In others
-                        Try
-                            If o.Info Is Nothing Then o.Info = Await AppState.Tools.ProbeAsync(o.Path, CancellationToken.None)
-                            o.Subs = SubtitleChoice.MapTo(job.Info, job.Subs, o.Info)
-                        Catch
-                        End Try
-                    Next
-                End If
-            End Using
+        Private Const AudioCol As Integer = 7
+        Private ReadOnly subsPanel As New SubtitlePanel()
+        Private ReadOnly audioPanel As New AudioPanel()
+        Private ReadOnly settingsHost As New Panel()
+        Private btnTabGeneral, btnTabSubs, btnTabAudio As IconButton
+        Private _tab As Integer
+        Private _settingsBox As Control
+        Private _grid As TableLayoutPanel
+
+        ''' <summary>0 = Γενικά, 1 = Υπότιτλοι, 2 = Ήχος.</summary>
+        Friend Sub ShowSettingsTab(i As Integer)
+            _tab = i
+            _grid.Visible = i = 0
+            subsPanel.Visible = i = 1
+            audioPanel.Visible = i = 2
+            btnTabGeneral.Checked = i = 0 : btnTabSubs.Checked = i = 1 : btnTabAudio.Checked = i = 2
+            btnTabGeneral.Invalidate() : btnTabSubs.Invalidate() : btnTabAudio.Invalidate()
+            If i > 0 AndAlso lv.SelectedItems.Count = 0 AndAlso lv.Items.Count > 0 Then lv.Items(0).Selected = True
+            BindTrackPanels()
+            If _settingsBox IsNot Nothing Then FitSettingsBox(_settingsBox, _grid)
+        End Sub
+
+        Private _boundJob As BatchJob
+        Private _boundPreset As Preset
+
+        ''' <summary>Οι καρτέλες Υπότιτλοι/Ήχος δείχνουν το επιλεγμένο αρχείο.</summary>
+        Private Sub BindTrackPanels()
+            Dim job = If(lv.SelectedItems.Count = 1, DirectCast(lv.SelectedItems(0).Tag, BatchJob), Nothing)
+            Dim p = TryCast(cbPreset.SelectedItem, Preset)
+            UpdateTabTitles(job)
+            If _tab = 0 Then Return
+            If job Is _boundJob AndAlso p Is _boundPreset AndAlso _tab = _boundTab AndAlso Not _bindPending Then Return
+            _boundJob = job : _boundPreset = p
+            _bindPending = job IsNot Nothing AndAlso job.Info Is Nothing
+            Dim editable = job IsNot Nothing AndAlso job.Status <> JobStatus.Running AndAlso job.Status <> JobStatus.Analyzing
+            If _tab = 1 Then subsPanel.Bind(job, p, editable) Else audioPanel.Bind(job, p, editable)
+            _boundTab = _tab
+        End Sub
+        Private _bindPending As Boolean
+        Private _boundTab As Integer
+
+        Private Sub UpdateTabTitles(job As BatchJob)
+            If btnTabSubs Is Nothing Then Return
+            Dim ns = If(job?.Info Is Nothing, -1, job.Info.Subtitles.Count)
+            Dim na = If(job?.Info Is Nothing, -1, job.Info.AudioStreams.Count)
+            btnTabSubs.Text = Loc.L("batch.tab.subs") & If(ns >= 0, " (" & ns & ")", "")
+            btnTabAudio.Text = Loc.L("batch.tab.audio") & If(na >= 0, " (" & na & ")", "")
+        End Sub
+
+        Private Sub TracksChanged()
             RefreshSubsCells()
             lv.Invalidate()
         End Sub
+
+        Private Async Sub ApplySubsToAll(job As BatchJob)
+            If job?.Info Is Nothing OrElse job.Subs Is Nothing Then Return
+            Dim n = 0
+            For Each o In _jobs.Where(Function(j) j IsNot job AndAlso j.Status <> JobStatus.Running AndAlso j.Status <> JobStatus.Analyzing).ToList()
+                Try
+                    If o.Info Is Nothing Then o.Info = Await AppState.Tools.ProbeAsync(o.Path, CancellationToken.None)
+                    o.Subs = SubtitleChoice.MapTo(job.Info, job.Subs, o.Info)
+                    n += 1
+                Catch
+                End Try
+            Next
+            TracksChanged()
+            lblStatus.Text = Loc.L("tracks.applied", n)
+        End Sub
+
+        Private Async Sub ApplyAudioToAll(job As BatchJob)
+            If job?.Info Is Nothing OrElse job.Audio Is Nothing Then Return
+            Dim n = 0
+            For Each o In _jobs.Where(Function(j) j IsNot job AndAlso j.Status <> JobStatus.Running AndAlso j.Status <> JobStatus.Analyzing).ToList()
+                Try
+                    If o.Info Is Nothing Then o.Info = Await AppState.Tools.ProbeAsync(o.Path, CancellationToken.None)
+                    o.Audio = AudioChoice.MapTo(job.Info, job.Audio, o.Info)
+                    n += 1
+                Catch
+                End Try
+            Next
+            TracksChanged()
+            lblStatus.Text = Loc.L("tracks.applied", n)
+        End Sub
+
+        ''' <summary>Στήλη «Ήχος»: «2 από 3 (ell, eng)».</summary>
+        Private Function AudioCellText(job As BatchJob) As String
+            If job.Info Is Nothing Then Return ""
+            Dim a = job.Info.AudioStreams
+            If a.Count = 0 Then Return Loc.L("subs.none")
+            Dim p = TryCast(cbPreset.SelectedItem, Preset)
+            Dim c = If(job.Audio, If(p IsNot Nothing, AudioChoice.FromPreset(job.Info, p), New AudioChoice()))
+            Dim kept = c.Keep.Select(Function(i) a.FirstOrDefault(Function(x) x.Index = i)).Where(Function(x) x IsNot Nothing).
+                       Select(Function(x) If(x.Language <> "" AndAlso x.Language <> "und", x.Language, "#" & (x.KindIndex + 1).ToString())).ToList()
+            Return Loc.L("subs.cell", kept.Count, a.Count) & If(kept.Count > 0, " (" & String.Join(", ", kept) & ")", "")
+        End Function
 
         ''' <summary>Πριν τη μετατροπή: εξαγωγή του υπότιτλου-κειμένου που θα καεί σε προσωρινό αρχείο.</summary>
         Private Async Function PrepareSubsAsync(job As BatchJob, ct As CancellationToken) As Task(Of SubtitleChoice)
@@ -1001,7 +1122,7 @@ Namespace UI
                     reserved.Add(job.OutputPath)
                 End SyncLock
                 Dim subs = Await PrepareSubsAsync(job, ct)
-                Dim build = ConvertArgs.Build(job.Info, p, job.OutputPath, AppState.AvailableEncoders, crop, subs)
+                Dim build = ConvertArgs.Build(job.Info, p, job.OutputPath, AppState.AvailableEncoders, crop, subs, job.Audio)
                 job.Notes.AddRange(build.Notes)
                 job.Status = JobStatus.Running
                 RefreshJob(job)
@@ -1011,7 +1132,7 @@ Namespace UI
                     ' Η κάρτα γραφικών υπάρχει αλλά δεν δέχτηκε τις ρυθμίσεις (π.χ. 10-bit σε παλιά κάρτα): ξανά με CPU.
                     Dim cpu = p.Clone()
                     cpu.Hardware = HardwareKind.Cpu
-                    build = ConvertArgs.Build(job.Info, cpu, job.OutputPath, AppState.AvailableEncoders, crop, subs)
+                    build = ConvertArgs.Build(job.Info, cpu, job.OutputPath, AppState.AvailableEncoders, crop, subs, job.Audio)
                     job.Notes.Add("note.gpufailed")
                     job.Progress = 0
                     RefreshJob(job)
@@ -1021,7 +1142,7 @@ Namespace UI
                     ' Το ffmpeg δεν δέχτηκε το Dolby Vision (π.χ. παλιά έκδοση): ξανά κρατώντας μόνο το HDR.
                     Dim noDv = p.Clone()
                     noDv.KeepDolbyVision = False
-                    build = ConvertArgs.Build(job.Info, noDv, job.OutputPath, AppState.AvailableEncoders, crop, subs)
+                    build = ConvertArgs.Build(job.Info, noDv, job.OutputPath, AppState.AvailableEncoders, crop, subs, job.Audio)
                     job.Notes.Remove("note.dv.kept")
                     job.Notes.Add("note.dv.failed")
                     job.Progress = 0

@@ -115,6 +115,12 @@ Namespace Core
             End Get
         End Property
 
+        Public ReadOnly Property AudioStreams As List(Of StreamInfo)
+            Get
+                Return Streams.Where(Function(s) s.Kind = "audio").ToList()
+            End Get
+        End Property
+
         Public ReadOnly Property Subtitles As List(Of StreamInfo)
             Get
                 Return Streams.Where(Function(s) s.Kind = "subtitle").ToList()
