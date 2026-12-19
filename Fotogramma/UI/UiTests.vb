@@ -236,6 +236,8 @@ Namespace UI
                 ' Editor: υπότιτλος μέσα στο βίντεο → αρχείο υποτίτλων που ακολουθεί τα κλιπ, και φαίνεται στη λίστα του Inspector.
                 f.SelectTab(True)
                 Dim ed = f.EditorForTest
+                ' Το σύρσιμο (OLE) πιο πάνω αφαιρεί το SynchronizationContext του νήματος· το ξαναβάζουμε.
+                SynchronizationContext.SetSynchronizationContext(New WindowsFormsSynchronizationContext())
                 ed.AddFiles({mkv})
                 sw.Restart()
                 While Not ed.TestProject.AllClips.Any(Function(c) c.Kind = TrackKind.Video AndAlso c.Info IsNot Nothing) AndAlso sw.Elapsed.TotalSeconds < 30
