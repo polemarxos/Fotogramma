@@ -63,6 +63,10 @@ Namespace UI
         Private _live As Boolean
         Private _liveFrom As Double
         Private _lastLive As Double
+        ' Ρολόι της αναπαραγωγής: τρέχει μόνο όσο το VLC παίζει πραγματικά.
+        Private ReadOnly _liveClock As New Stopwatch()
+        Private ReadOnly _liveErr As New System.Text.StringBuilder()
+        Private _liveError As String = ""
 
         ' ---------- επεξεργασία με το ποντίκι ----------
         Private Enum DragKind
@@ -301,8 +305,18 @@ Namespace UI
                 For Each a In b.Args
                     psi.ArgumentList.Add(a)
                 Next
+                AppLog.Write("live: " & AppLog.CommandLine(AppState.Tools.FfmpegPath, b.Args))
+                SyncLock _liveErr
+                    _liveErr.Clear()
+                End SyncLock
+                _liveError = ""
+                _liveClock.Reset()
                 Dim proc = Process.Start(psi)
                 AddHandler proc.ErrorDataReceived, Sub(s, e)
+                                                       If e.Data Is Nothing Then Return
+                                                       SyncLock _liveErr
+                                                           If _liveErr.Length < 20000 Then _liveErr.AppendLine(e.Data)
+                                                       End SyncLock
                                                    End Sub
                 proc.BeginErrorReadLine()
                 _liveProc = proc
@@ -346,23 +360,63 @@ Namespace UI
             If Not IsDisposed Then RaiseEvent StatusChanged(Me, "")
         End Sub
 
-        ''' <summary>Η θέση της ζωντανής αναπαραγωγής (δευτ.), -2 αν απέτυχε, -1 αν ακόμη ξεκινά.</summary>
+        ''' <summary>Γιατί σταμάτησε η ζωντανή αναπαραγωγή (για μήνυμα), αν απέτυχε.</summary>
+        Public ReadOnly Property LiveError As String
+            Get
+                Return _liveError
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' Η θέση της ζωντανής αναπαραγωγής (δευτ.), -2 αν απέτυχε, -1 αν ακόμη ξεκινά.
+        ''' Δεν χρησιμοποιείται ο χρόνος του VLC: σε ροή από pipe (χωρίς γνωστό μήκος) τον «μαντεύει» και πηδά.
+        ''' Μετράμε με ρολόι που τρέχει μόνο όσο το VLC παίζει (σταματά όταν περιμένει δεδομένα).
+        ''' </summary>
         Public Function LiveTime(ByRef ended As Boolean) As Double
             ended = False
             If Not _live OrElse _player Is Nothing Then Return -1
             Dim st = _player.State
-            If st = Vlc.VLCState.Error Then Return -2
+            Dim procFailed = False
+            Dim code = 0
+            Try
+                If _liveProc IsNot Nothing AndAlso _liveProc.HasExited Then
+                    code = _liveProc.ExitCode
+                    procFailed = code <> 0
+                End If
+            Catch
+            End Try
+            If st = Vlc.VLCState.Error OrElse procFailed Then
+                FailLive(If(procFailed, "ffmpeg exit " & code.ToString(), "VLC error"))
+                Return -2
+            End If
+            Dim pos = _liveFrom + _liveClock.Elapsed.TotalSeconds
             If st = Vlc.VLCState.Ended Then
+                If Project.Duration - pos > 1.5 Then
+                    ' Τελείωσε πολύ νωρίς: κάτι πήγε στραβά, όχι «τέλος της γραμμής».
+                    FailLive("ended early at " & pos.ToString("0.00", Globalization.CultureInfo.InvariantCulture))
+                    Return -2
+                End If
                 ended = True
                 Return Project.Duration
             End If
             If _player.IsPlaying Then
+                If Not _liveClock.IsRunning Then _liveClock.Start()
                 RaiseEvent StatusChanged(Me, "● " & Loc.L("ed.pg.live"))
-                ' Η θέση δεν γυρίζει ποτέ πίσω (το VLC μπορεί να αναφέρει λίγο μικρότερο χρόνο μετά από buffering).
-                _lastLive = Math.Max(_lastLive, _liveFrom + Math.Max(0, _player.Time) / 1000.0)
+            ElseIf _liveClock.IsRunning Then
+                _liveClock.Stop()
             End If
+            _lastLive = Math.Min(Project.Duration, _liveFrom + _liveClock.Elapsed.TotalSeconds)
             Return _lastLive
         End Function
+
+        Private Sub FailLive(reason As String)
+            Dim errText As String
+            SyncLock _liveErr
+                errText = _liveErr.ToString()
+            End SyncLock
+            _liveError = AppLog.Tail(errText, 4)
+            AppLog.Write("live failed: " & reason & Environment.NewLine & "    " & AppLog.Tail(errText, 25))
+        End Sub
 
         ' ================= Αντιστοίχιση καμβά / οθόνης =================
 

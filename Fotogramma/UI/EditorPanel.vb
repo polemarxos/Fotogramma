@@ -1076,9 +1076,10 @@ Namespace UI
                 Dim ended As Boolean
                 Dim t = monitor.LiveTime(ended)
                 If t = -2 Then
-                    ' Η ζωντανή ροή απέτυχε.
+                    ' Η ζωντανή ροή απέτυχε: σταματάμε εκεί που ήμασταν (όχι στο τέλος) και δείχνουμε γιατί.
+                    Dim why = monitor.LiveError
                     Pause()
-                    lblStatus.Text = Loc.L("ed.pg.error")
+                    lblStatus.Text = Loc.L("ed.pg.error") & If(why <> "", " " & why.Replace(Environment.NewLine, " "), "")
                     Return
                 End If
                 If t < 0 Then Return
