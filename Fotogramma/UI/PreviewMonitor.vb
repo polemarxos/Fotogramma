@@ -58,7 +58,7 @@ Namespace UI
         Private _view As LibVLCSharp.WinForms.VideoView
         Private _vlcFailed As Boolean
         Private _liveProc As Process
-        Private _liveInput As Vlc.StreamMediaInput
+        Private _liveRelay As LiveRelay
         Private _liveMedia As Vlc.Media
         Private _live As Boolean
         Private _liveFrom As Double
@@ -320,8 +320,8 @@ Namespace UI
                                                    End Sub
                 proc.BeginErrorReadLine()
                 _liveProc = proc
-                _liveInput = New Vlc.StreamMediaInput(proc.StandardOutput.BaseStream)
-                _liveMedia = New Vlc.Media(_libVlc, _liveInput, ":demux=ts", ":network-caching=700", ":file-caching=700", ":live-caching=700")
+                _liveRelay = New LiveRelay(proc.StandardOutput.BaseStream)
+                _liveMedia = New Vlc.Media(_libVlc, New Uri(_liveRelay.Url), ":demux=ts", ":network-caching=700")
                 _liveFrom = Math.Max(0, Math.Min(t, Project.Duration - 0.25))
                 _lastLive = _liveFrom
                 _live = True
@@ -354,7 +354,7 @@ Namespace UI
             Catch
             End Try
             _liveMedia?.Dispose() : _liveMedia = Nothing
-            _liveInput?.Dispose() : _liveInput = Nothing
+            _liveRelay?.Dispose() : _liveRelay = Nothing
             proc?.Dispose()
             If _view IsNot Nothing Then _view.Visible = False
             If Not IsDisposed Then RaiseEvent StatusChanged(Me, "")
@@ -369,8 +369,8 @@ Namespace UI
 
         ''' <summary>
         ''' Η θέση της ζωντανής αναπαραγωγής (δευτ.), -2 αν απέτυχε, -1 αν ακόμη ξεκινά.
-        ''' Δεν χρησιμοποιείται ο χρόνος του VLC: σε ροή από pipe (χωρίς γνωστό μήκος) τον «μαντεύει» και πηδά.
-        ''' Μετράμε με ρολόι που τρέχει μόνο όσο το VLC παίζει (σταματά όταν περιμένει δεδομένα).
+        ''' Χρόνος του VLC (ακολουθεί την εικόνα, και όταν το ffmpeg είναι πιο αργό από τον πραγματικό χρόνο),
+        ''' αλλά ποτέ μπροστά από το ρολόι αναπαραγωγής και ποτέ προς τα πίσω, ώστε να μην πηδά.
         ''' </summary>
         Public Function LiveTime(ByRef ended As Boolean) As Double
             ended = False
@@ -389,8 +389,8 @@ Namespace UI
                 FailLive(If(procFailed, "ffmpeg exit " & code.ToString(), "VLC error"))
                 Return -2
             End If
-            Dim pos = _liveFrom + _liveClock.Elapsed.TotalSeconds
             If st = Vlc.VLCState.Ended Then
+                Dim pos = Math.Max(_lastLive, _liveFrom + Math.Max(0, _player.Time) / 1000.0)
                 If Project.Duration - pos > 1.5 Then
                     ' Τελείωσε πολύ νωρίς: κάτι πήγε στραβά, όχι «τέλος της γραμμής».
                     FailLive("ended early at " & pos.ToString("0.00", Globalization.CultureInfo.InvariantCulture))
@@ -405,7 +405,9 @@ Namespace UI
             ElseIf _liveClock.IsRunning Then
                 _liveClock.Stop()
             End If
-            _lastLive = Math.Min(Project.Duration, _liveFrom + _liveClock.Elapsed.TotalSeconds)
+            Dim clockPos = _liveFrom + _liveClock.Elapsed.TotalSeconds
+            Dim vlcPos = _liveFrom + Math.Max(0, _player.Time) / 1000.0
+            _lastLive = Math.Min(Project.Duration, Math.Max(_lastLive, Math.Min(vlcPos, clockPos + 0.3)))
             Return _lastLive
         End Function
 
@@ -415,7 +417,8 @@ Namespace UI
                 errText = _liveErr.ToString()
             End SyncLock
             _liveError = AppLog.Tail(errText, 4)
-            AppLog.Write("live failed: " & reason & Environment.NewLine & "    " & AppLog.Tail(errText, 25))
+            AppLog.Write("live failed: " & reason & " · sent " & If(_liveRelay Is Nothing, "?", (_liveRelay.BytesSent \ 1024).ToString() & " KB") &
+                         If(_liveRelay IsNot Nothing AndAlso _liveRelay.LastError <> "", " · relay: " & _liveRelay.LastError, "") & Environment.NewLine & "    " & AppLog.Tail(errText, 25))
         End Sub
 
         ' ================= Αντιστοίχιση καμβά / οθόνης =================
