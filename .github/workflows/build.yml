@@ -73,6 +73,23 @@ jobs:
           name: screenshots
           path: dist/screenshots/*
 
+      - name: GUI test with real mouse (FX double-click / drag)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/uitest | Out-Null
+          $p = Start-Process -FilePath dist/app/Fotogramma.exe -ArgumentList '--uitest', "$PWD/dist/uitest" -PassThru -RedirectStandardError dist/uitest/stderr.txt
+          if (!$p.WaitForExit(180000)) { $p.Kill(); throw "UI test timed out" }
+          Get-Content dist/uitest/stderr.txt -ErrorAction SilentlyContinue
+          Get-Content dist/uitest/uitest.txt -ErrorAction SilentlyContinue
+          if (!(Test-Path dist/uitest/uitest.txt)) { throw "UI test wrote no results (exit $($p.ExitCode))" }
+          if (Test-Path dist/uitest/uitest_failed.txt) { Get-Content dist/uitest/applog.txt -ErrorAction SilentlyContinue | Select-Object -Last 60; throw "UI test failed" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uitest
+          path: dist/uitest/*
+
       - name: Installer
         shell: pwsh
         run: |

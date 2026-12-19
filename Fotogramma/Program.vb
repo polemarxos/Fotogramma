@@ -22,6 +22,11 @@ Module Program
             Screenshots.Capture(args(1))
             Return
         End If
+        If args.Length >= 2 AndAlso args(0) = "--uitest" Then
+            MainForm.ScreenshotMode = True
+            UI.UiTests.Run(args(1))
+            Return
+        End If
         Application.Run(New MainForm(args))
     End Sub
 

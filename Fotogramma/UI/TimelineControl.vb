@@ -238,6 +238,14 @@ Namespace UI
             Return list
         End Function
 
+        ''' <summary>Για τον αυτόματο έλεγχο του GUI: σημείο (client) στη μέση της γραμμής ενός καναλιού, στον χρόνο t.</summary>
+        Friend Function PointFor(t As Double, tr As Track) As Point
+            For Each r In Rows()
+                If r.Track Is tr Then Return New Point(TimeToX(t), r.Rect.Top + r.Rect.Height \ 2)
+            Next
+            Return New Point(TimeToX(t), RulerH + 10)
+        End Function
+
         Private Function TrackAt(y As Integer) As Track
             For Each r In Rows()
                 If y >= r.Rect.Top AndAlso y < r.Rect.Bottom + 2 Then Return r.Track

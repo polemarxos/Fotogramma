@@ -1525,6 +1525,52 @@ Namespace UI
             SelectionChanged()
         End Sub
 
+        ' ---------- για τον αυτόματο έλεγχο του GUI (--uitest) ----------
+        Friend ReadOnly Property TestProject As Project
+            Get
+                Return _project
+            End Get
+        End Property
+        Friend ReadOnly Property TestTimeline As TimelineControl
+            Get
+                Return timeline
+            End Get
+        End Property
+        Friend ReadOnly Property TestStatus As String
+            Get
+                Return lblStatus.Text
+            End Get
+        End Property
+        ''' <summary>Ένα βίντεο χωρίς κοπές (όπως όταν ο χρήστης μόλις πρόσθεσε ένα αρχείο).</summary>
+        Friend Sub LoadSingleClipForTest()
+            Dim m As New MediaInfo With {.Path = "C:\Videos\one.mp4", .Duration = 70, .Width = 1920, .Height = 1080, .Fps = 60, .VideoCodec = "hevc", .AudioCodec = "aac"}
+            m.Streams.Add(New StreamInfo With {.Index = 0, .Kind = "video", .Codec = "hevc"})
+            m.Streams.Add(New StreamInfo With {.Index = 1, .Kind = "audio", .Codec = "aac"})
+            Dim p = Project.CreateDefault()
+            TimelineOps.AddMedia(p, m, 0)
+            _project = p
+            timeline.Project = p
+            timeline.Selection.Clear()
+            timeline.Playhead = 0
+            monitor.Project = p
+            UpdateUi()
+            timeline.ZoomToFit()
+        End Sub
+        ''' <summary>Οθόνη (screen) του κόμβου του εφέ στη λίστα FX, αφού γίνει ορατός.</summary>
+        Friend Function FxNodeScreenPoint(id As String) As Point
+            ShowBinPage(True)
+            For Each cat As TreeNode In fxTree.Nodes
+                For Each n As TreeNode In cat.Nodes
+                    If CStr(n.Tag) = id Then
+                        n.EnsureVisible()
+                        Dim b = n.Bounds
+                        Return fxTree.PointToScreen(New Point(b.Left + Math.Min(b.Width \ 2, 30), b.Top + b.Height \ 2))
+                    End If
+                Next
+            Next
+            Return Point.Empty
+        End Function
+
         Friend Sub ShowFxListForDemo(show As Boolean)
             ShowBinPage(show)
         End Sub

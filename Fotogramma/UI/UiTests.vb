@@ -1,0 +1,143 @@
+Option Strict On
+Imports System.Drawing
+Imports System.IO
+Imports System.Runtime.InteropServices
+Imports System.Threading
+Imports System.Windows.Forms
+Imports Fotogramma.Core
+
+Namespace UI
+
+    ''' <summary>
+    ''' "Fotogramma.exe --uitest φάκελος": αυτόματος έλεγχος του GUI με ΠΡΑΓΜΑΤΙΚΟ ποντίκι (διπλό κλικ, σύρσιμο)
+    ''' στο CI των Windows. Γράφει uitest.txt και, αν κάτι αποτύχει, uitest_failed.txt.
+    ''' </summary>
+    Public Module UiTests
+
+        <DllImport("user32.dll")> Private Function SetCursorPos(x As Integer, y As Integer) As Boolean
+        End Function
+        <DllImport("user32.dll")> Private Sub mouse_event(flags As Integer, dx As Integer, dy As Integer, data As Integer, extra As IntPtr)
+        End Sub
+        <DllImport("user32.dll")> Private Function SetForegroundWindow(h As IntPtr) As Boolean
+        End Function
+        Private Const LEFTDOWN = &H2, LEFTUP = &H4, MOVE = &H1
+
+        Private _log As New List(Of String)
+        Private _fails As Integer
+
+        Public Sub Run(dir As String)
+            Directory.CreateDirectory(dir)
+            MainForm.ScreenshotMode = True
+            AppState.Settings = New AppSettings With {.Language = "en", .DarkTheme = True}
+            Loc.Language = "en"
+            Theme.Dark = True
+            Using f As New MainForm(Array.Empty(Of String)())
+                Dim wa = Screen.PrimaryScreen.WorkingArea
+                f.StartPosition = FormStartPosition.Manual
+                f.Location = wa.Location
+                f.Size = New Size(Math.Min(1360, wa.Width), Math.Min(860, wa.Height))
+                f.TopMost = True
+                f.Show()
+                f.SelectTab(True)
+                Pump(f)
+                Dim ed = f.EditorForTest
+                _log.Add("screen " & wa.ToString())
+
+                ' 1. Ένα βίντεο χωρίς κοπές (η περίπτωση του χρήστη): διπλό κλικ σε εφέ.
+                ed.LoadSingleClipForTest() : Pump(f)
+                ed.TestTimeline.Playhead = 3
+                Check(f, ed, dir, "single: double-click vignette", 1, Sub() DoubleClick(ed.FxNodeScreenPoint("vignette")))
+                ' 2. Σύρσιμο εφέ στο FX1.
+                Check(f, ed, dir, "single: drag sepia to FX1", 1, Sub() Drag(ed.FxNodeScreenPoint("sepia"), TimelinePoint(ed, 30, TrackKind.Effect)))
+                ' 3. Σύρσιμο εφέ πάνω στο V1 (εκεί το αφήνουν συνήθως).
+                Check(f, ed, dir, "single: drag blurfx onto V1", 1, Sub() Drag(ed.FxNodeScreenPoint("blurfx"), TimelinePoint(ed, 50, TrackKind.Video)))
+                ' 4. Μετάβαση χωρίς κοπή: δεν μπαίνει, αλλά λέει γιατί.
+                Check(f, ed, dir, "single: double-click crossfade (no cut)", 0, Sub() DoubleClick(ed.FxNodeScreenPoint("crossfade")))
+                _log.Add("    status: " & ed.TestStatus)
+
+                ' 5. Με κοπές (demo): μετάβαση με σύρσιμο πάνω στην κοπή.
+                f.LoadEditorDemo() : Pump(f)
+                Check(f, ed, dir, "demo: drag dipblack onto cut at 8s", 1, Sub() Drag(ed.FxNodeScreenPoint("dipblack"), TimelinePoint(ed, 8, TrackKind.Video)))
+                ed.TestTimeline.Playhead = 25
+                Check(f, ed, dir, "demo: double-click glow", 1, Sub() DoubleClick(ed.FxNodeScreenPoint("glow")))
+                f.TopMost = False
+                f.Close()
+            End Using
+            _log.Add(If(_fails = 0, "ALL PASSED", _fails.ToString() & " FAILED"))
+            File.WriteAllLines(Path.Combine(dir, "uitest.txt"), _log)
+            File.WriteAllText(Path.Combine(dir, "applog.txt"), AppLog.Snapshot())
+            If _fails > 0 Then File.WriteAllLines(Path.Combine(dir, "uitest_failed.txt"), _log)
+        End Sub
+
+        Private Function TimelinePoint(ed As EditorPanel, t As Double, kind As TrackKind) As Point
+            Dim tl = ed.TestTimeline
+            Dim tr = ed.TestProject.TracksOf(kind).First()
+            Return tl.PointToScreen(tl.PointFor(t, tr))
+        End Function
+
+        Private Sub Check(f As Form, ed As EditorPanel, dir As String, name As String, expectAdded As Integer, input As Action)
+            Dim before = ed.TestProject.AllClips.Count(Function(c) c.Kind = TrackKind.Effect)
+            SetForegroundWindow(f.Handle)
+            Pump(f)
+            ' Το ποντίκι κινείται από άλλο νήμα, ώστε το DoDragDrop (που μπλοκάρει το νήμα του UI) να δουλεύει κανονικά.
+            Dim th As New Thread(Sub()
+                                     Try
+                                         input()
+                                     Catch ex As Exception
+                                         _log.Add("    input error: " & ex.Message)
+                                     End Try
+                                 End Sub)
+            th.Start()
+            Dim sw = Diagnostics.Stopwatch.StartNew()
+            While th.IsAlive AndAlso sw.ElapsedMilliseconds < 15000
+                Application.DoEvents()
+                Thread.Sleep(10)
+            End While
+            Pump(f)
+            Dim after = ed.TestProject.AllClips.Count(Function(c) c.Kind = TrackKind.Effect)
+            Dim ok = after - before = expectAdded
+            If Not ok Then _fails += 1
+            _log.Add(If(ok, "PASS ", "FAIL ") & name & " (FX clips " & before & " -> " & after & ")  status: " & ed.TestStatus)
+            Try
+                Using bmp As New Bitmap(f.Width, f.Height)
+                    f.DrawToBitmap(bmp, New Rectangle(Point.Empty, f.Size))
+                    bmp.Save(Path.Combine(dir, "uitest_" & _log.Count.ToString("00") & ".png"), Imaging.ImageFormat.Png)
+                End Using
+            Catch
+            End Try
+        End Sub
+
+        Private Sub DoubleClick(p As Point)
+            _log.Add("    double-click at " & p.ToString())
+            SetCursorPos(p.X, p.Y) : Thread.Sleep(150)
+            For i = 1 To 2
+                mouse_event(LEFTDOWN, 0, 0, 0, IntPtr.Zero) : Thread.Sleep(20)
+                mouse_event(LEFTUP, 0, 0, 0, IntPtr.Zero) : Thread.Sleep(60)
+            Next
+            Thread.Sleep(400)
+        End Sub
+
+        Private Sub Drag(a As Point, b As Point)
+            _log.Add("    drag " & a.ToString() & " -> " & b.ToString())
+            SetCursorPos(a.X, a.Y) : Thread.Sleep(200)
+            mouse_event(LEFTDOWN, 0, 0, 0, IntPtr.Zero) : Thread.Sleep(100)
+            Const steps = 30
+            For i = 1 To steps
+                SetCursorPos(a.X + (b.X - a.X) * i \ steps, a.Y + (b.Y - a.Y) * i \ steps)
+                mouse_event(MOVE, 0, 0, 0, IntPtr.Zero)
+                Thread.Sleep(25)
+            Next
+            Thread.Sleep(300)
+            mouse_event(LEFTUP, 0, 0, 0, IntPtr.Zero)
+            Thread.Sleep(600)
+        End Sub
+
+        Private Sub Pump(f As Form)
+            For i = 1 To 20
+                Application.DoEvents()
+                Thread.Sleep(25)
+            Next
+        End Sub
+    End Module
+
+End Namespace

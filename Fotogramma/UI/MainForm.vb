@@ -162,6 +162,12 @@ Namespace UI
             editor.SelectForDemo(kind)
         End Sub
 
+        Friend ReadOnly Property EditorForTest As EditorPanel
+            Get
+                Return editor
+            End Get
+        End Property
+
         Friend Sub ShowEditorFxList(show As Boolean)
             editor.ShowFxListForDemo(show)
         End Sub
