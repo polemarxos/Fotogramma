@@ -94,21 +94,26 @@ Namespace Core
             End Try
             For Each enc In Encoders.HardwareEncoders
                 If Not Regex.IsMatch(listed, "\s" & Regex.Escape(enc) & "\s") Then Continue For
-                Try
-                    Dim pix = If(enc.EndsWith("_qsv"), "nv12", "yuv420p")
-                    Dim r = Await FfmpegRunner.CaptureAsync(FfmpegPath,
-                        {"-hide_banner", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=640x360:r=25:d=0.2",
-                         "-pix_fmt", pix, "-c:v", enc, "-frames:v", "3", "-f", "null", "-"}, ct, 20000).ConfigureAwait(False)
-                    If r.ExitCode = 0 Then
-                        found.Add(enc)
-                        AppLog.Write("encoder ok: " & enc)
-                    Else
-                        AppLog.Write("encoder test failed: " & enc & " (exit " & r.ExitCode.ToString() & ")" & Environment.NewLine & "    " & AppLog.Tail(r.StdErr, 8))
-                    End If
-                Catch ex As OperationCanceledException
-                    If ct.IsCancellationRequested Then Throw
-                Catch
-                End Try
+                ' Δοκιμή με δύο μορφές εικόνας (μερικοί drivers δέχονται μόνο τη μία).
+                Dim pixes = If(enc.EndsWith("_qsv"), {"nv12"}, {"yuv420p", "nv12"})
+                For Each pix In pixes
+                    Try
+                        Dim r = Await FfmpegRunner.CaptureAsync(FfmpegPath,
+                            {"-hide_banner", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=640x360:r=25:d=0.2",
+                             "-pix_fmt", pix, "-c:v", enc, "-frames:v", "3", "-f", "null", "-"}, ct, 30000).ConfigureAwait(False)
+                        If r.ExitCode = 0 Then
+                            found.Add(enc)
+                            AppLog.Write("encoder ok: " & enc & " (" & pix & ")")
+                            Exit For
+                        End If
+                        AppLog.Write("encoder test failed: " & enc & " " & pix & " (exit " & r.ExitCode.ToString() & ")" & Environment.NewLine & "    " & AppLog.Tail(r.StdErr, 8))
+                    Catch ex As OperationCanceledException
+                        If ct.IsCancellationRequested Then Throw
+                        AppLog.Write("encoder test timeout: " & enc)
+                    Catch ex As Exception
+                        AppLog.Write("encoder test error: " & enc & ": " & ex.Message)
+                    End Try
+                Next
             Next
             _encoders = found
             Return found

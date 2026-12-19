@@ -36,11 +36,11 @@ Namespace UI
         Private ReadOnly lv As New ListView With {.View = View.Details, .FullRowSelect = True, .Dock = DockStyle.Fill, .AllowDrop = True,
                                                   .HideSelection = False, .OwnerDraw = True, .BorderStyle = BorderStyle.FixedSingle}
         Private ReadOnly cbPreset As ComboBox = Combo(300)
-        Private ReadOnly cbRes As ComboBox = Combo(150)
+        Private ReadOnly cbRes As ComboBox = Combo(250)
         Private ReadOnly chkQuality As New CheckBox With {.AutoSize = True, .Margin = New Padding(3, 7, 0, 3)}
         Private ReadOnly numQuality As NumericUpDown = Num(0, 51, 22, 0, 60)
-        Private ReadOnly cbFps As ComboBox = Combo(130)
-        Private ReadOnly cbHw As ComboBox = Combo(260)
+        Private ReadOnly cbFps As ComboBox = Combo(190)
+        Private ReadOnly cbHw As ComboBox = Combo(330)
         Private ReadOnly chkHdr As New CheckBox With {.AutoSize = True, .Margin = New Padding(3, 7, 6, 3)}
         Private ReadOnly lblHdr As Label = Lbl("", True)
         Private ReadOnly numParallel As NumericUpDown = Num(1, 4, 1, 0, 50)
@@ -161,8 +161,8 @@ Namespace UI
                 Btn(Loc.L("batch.preset.import"), Sub() ImportPresets(FindForm())),
                 Btn(Loc.L("batch.preset.export"), Sub(s, e) ShowExportMenu(DirectCast(s, Control)))))
             AddRow(grid, "", lblPresetInfo)
-            AddRow(grid, Loc.L("batch.overrides"), Flow(Lbl(Loc.L("pe.res")), cbRes, Lbl(Loc.L("pe.fps")), cbFps, chkQuality, numQuality,
-                                                         Lbl(Loc.L("batch.encoder")), cbHw))
+            AddRow(grid, Loc.L("batch.overrides"), Flow(Lbl(Loc.L("pe.res")), cbRes, Lbl(Loc.L("pe.fps")), cbFps, chkQuality, numQuality))
+            AddRow(grid, Loc.L("batch.encoder"), cbHw)
             AddRow(grid, "HDR", Flow(chkHdr, lblHdr))
             AddRow(grid, Loc.L("batch.output"), Flow(txtOut, Btn("…", AddressOf BrowseOut), Lbl(Loc.L("batch.parallel")), numParallel,
                                                       Btn(Loc.L("batch.saveaspreset"), AddressOf SaveAsPresetClick)))
@@ -433,7 +433,8 @@ Namespace UI
             If baseP IsNot Nothing AndAlso baseP.VideoCodec <> VideoCodecKind.None AndAlso baseP.VideoCodec <> VideoCodecKind.Copy Then
                 Dim fb As Boolean
                 Dim hw = Encoders.ResolveHardware(baseP.VideoCodec, baseP.Hardware, AppState.AvailableEncoders, fb)
-                hwText = Loc.L("batch.hw.auto", HardwareText(hw) & " · " & Encoders.EncoderName(baseP.VideoCodec, hw))
+                Dim hwName = If(hw = HardwareKind.Nvidia, "NVIDIA", If(hw = HardwareKind.Amd, "AMD", If(hw = HardwareKind.Intel, "Intel", "CPU")))
+                hwText = Loc.L("batch.hw.auto", hwName & " · " & Encoders.EncoderName(baseP.VideoCodec, hw))
             End If
             SetFirstItem(cbHw, New Item(Of Integer)(hwText, -1))
             ' HDR

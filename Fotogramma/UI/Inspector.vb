@@ -207,7 +207,7 @@ Namespace UI
             radios.Controls.AddRange({burn, soft})
             Dim fileRow = Flow(txt, browse, clear)
             fileRow.WrapContents = False
-            Section(Loc.L("ed.g.subs"), (Loc.L("ins.subs.file"), fileRow), (Loc.L("ins.subs.mode"), radios))
+            Section(Loc.L("ed.g.subs"), (Loc.L("ins.subs.file"), fileRow), (Nothing, radios))
 
             ' Εύρος εξαγωγής
             Dim rangeText = If(_project.HasRange, TimeUtil.ToDisplay(_project.RangeIn) & "  –  " & TimeUtil.ToDisplay(_project.RangeOut), Loc.L("ins.range.none"))
@@ -265,8 +265,8 @@ Namespace UI
             AddHandler fh.CheckedChanged, Sub() Change("fh" & c.Id, Sub() c.FlipH = fh.Checked)
             AddHandler fv.CheckedChanged, Sub() Change("fv" & c.Id, Sub() c.FlipV = fv.Checked)
             Dim maxW = If(inf?.DisplayWidth, 16384), maxH = If(inf?.DisplayHeight, 16384)
-            Dim nx = Num(0, maxW, c.Crop.X, 0, 62), ny = Num(0, maxH, c.Crop.Y, 0, 62)
-            Dim nw = Num(0, maxW, c.Crop.Width, 0, 62), nh = Num(0, maxH, c.Crop.Height, 0, 62)
+            Dim nx = Num(0, maxW, c.Crop.X, 0, 58), ny = Num(0, maxH, c.Crop.Y, 0, 58)
+            Dim nw = Num(0, maxW, c.Crop.Width, 0, 58), nh = Num(0, maxH, c.Crop.Height, 0, 58)
             Dim applyCrop = Sub()
                                 Change("crop" & c.Id, Sub()
                                                           Dim w = CInt(nw.Value), h = CInt(nh.Value), x = CInt(nx.Value), y = CInt(ny.Value)
@@ -288,8 +288,8 @@ Namespace UI
             Section(Loc.L("ed.g.image"),
                     (Loc.L("ed.rotate"), rot),
                     (Loc.L("ed.mirror"), Flow(fh, fv)),
-                    (Loc.L("ed.crop"), NoWrap(Flow(CropLbl("X"), nx, CropLbl("Y"), ny))),
-                    ("", NoWrap(Flow(CropLbl(Loc.L("ed.crop.w")), nw, CropLbl(Loc.L("ed.crop.h")), nh))),
+                    (Loc.L("ins.crop.pos"), NoWrap(Flow(nx, ny))),
+                    (Loc.L("ins.crop.size"), NoWrap(Flow(nw, nh))),
                     ("", Flow(autoCrop, resetCrop)))
             Section(Loc.L("ins.fades"), FadeRows(c))
             If linkedAudio IsNot Nothing Then
@@ -322,13 +322,16 @@ Namespace UI
                                                   End Sub
             Dim rows As New List(Of (String, Control)) From {(Loc.L("ins.fx.kind"), kind)}
             If def.UsesAmount Then
-                Dim tb As New TrackBar With {.Minimum = 0, .Maximum = 100, .TickFrequency = 10, .Value = CInt(Math.Round(c.Amount * 100)), .Width = FieldWidth(48), .AutoSize = False, .Height = 30}
+                Dim tb As New TrackBar With {.Minimum = 0, .Maximum = 100, .TickFrequency = 10, .Value = CInt(Math.Round(c.Amount * 100)), .Width = FieldWidth(50), .AutoSize = False, .Height = 30}
                 Dim val = Lbl(CInt(Math.Round(c.Amount * 100)).ToString() & "%", True)
+                val.AutoSize = False : val.Width = 40 : val.TextAlign = ContentAlignment.MiddleLeft : val.Height = 28
                 AddHandler tb.ValueChanged, Sub()
                                                 val.Text = tb.Value.ToString() & "%"
                                                 Change("amount" & c.Id, Sub() c.Amount = tb.Value / 100.0)
                                             End Sub
-                rows.Add((Loc.L(If(def.AmountIsOpacity, "ins.fx.opacity", "ins.fx.amount")), Flow(tb, val)))
+                Dim amountRow = Flow(tb, val)
+                amountRow.WrapContents = False
+                rows.Add((Loc.L(If(def.AmountIsOpacity, "ins.fx.opacity", "ins.fx.amount")), amountRow))
             End If
             If def.HasDirection Then
                 Dim dir = Combo(140)
@@ -355,14 +358,14 @@ Namespace UI
             Section(Loc.L("ins.fx"), rows.ToArray())
             If def.HasRegion Then
                 Dim mk = Function(v As Double, key As String, setter As Action(Of Double)) As NumericUpDown
-                             Dim n = Num(0, 100, CDec(Math.Round(v * 100)), 0, 58)
+                             Dim n = Num(0, 100, CDec(Math.Round(v * 100)), 0, 52)
                              AddHandler n.ValueChanged, Sub() Change(key & c.Id, Sub() setter(CDbl(n.Value) / 100.0))
                              Return n
                          End Function
                 Section(Loc.L("ins.fx.region"),
-                        ("", NoWrap(Flow(CropLbl("X"), mk(c.Region.X, "rx", Sub(v) c.Region.X = v), CropLbl("Y"), mk(c.Region.Y, "ry", Sub(v) c.Region.Y = v), Lbl("%", True)))),
-                        ("", NoWrap(Flow(CropLbl(Loc.L("ed.crop.w")), mk(c.Region.Width, "rw", Sub(v) c.Region.Width = Math.Max(0.02, v)),
-                                         CropLbl(Loc.L("ed.crop.h")), mk(c.Region.Height, "rh", Sub(v) c.Region.Height = Math.Max(0.02, v)), Lbl("%", True)))),
+                        (Loc.L("ins.region.pos"), NoWrap(Flow(mk(c.Region.X, "rx", Sub(v) c.Region.X = v), mk(c.Region.Y, "ry", Sub(v) c.Region.Y = v), Lbl("%", True)))),
+                        (Loc.L("ins.region.size"), NoWrap(Flow(mk(c.Region.Width, "rw", Sub(v) c.Region.Width = Math.Max(0.02, v)),
+                                         mk(c.Region.Height, "rh", Sub(v) c.Region.Height = Math.Max(0.02, v)), Lbl("%", True)))),
                         (Nothing, Info(Loc.L("ins.fx.region.hint"))))
             End If
             Dim dur = Seconds(c.Duration, If(c.Effect = "reverse", Effects.MaxReverseSeconds, 3600), "dur" & c.Id, Sub(v)
@@ -397,14 +400,14 @@ Namespace UI
             Dim setCustom = Sub()
                                 If isText AndAlso c.Position <> TextPosition.Custom Then c.Position = TextPosition.Custom
                             End Sub
-            rows.Add((Loc.L("ins.pos"), NoWrap(Flow(CropLbl("X"), mkPct(c.PosX, "px", 200, Sub(v)
-                                                                                                c.PosX = v
-                                                                                                setCustom()
-                                                                                            End Sub),
-                                                    CropLbl("Y"), mkPct(c.PosY, "py", 200, Sub(v)
-                                                                                                c.PosY = v
-                                                                                                setCustom()
-                                                                                            End Sub), Lbl("%", True)))))
+            rows.Add((Loc.L("ins.pos.x"), Flow(mkPct(c.PosX, "px", 200, Sub(v)
+                                                                          c.PosX = v
+                                                                          setCustom()
+                                                                      End Sub), Lbl("%", True))))
+            rows.Add((Loc.L("ins.pos.y"), Flow(mkPct(c.PosY, "py", 200, Sub(v)
+                                                                          c.PosY = v
+                                                                          setCustom()
+                                                                      End Sub), Lbl("%", True))))
             Dim ang = Num(-180, 180, CDec(Math.Round(c.Angle)), 0, 64)
             AddHandler ang.ValueChanged, Sub() Change("angle" & c.Id, Sub()
                                                                          c.Angle = CDbl(ang.Value)
@@ -520,7 +523,7 @@ Namespace UI
 
         Private Shared Function CropLbl(text As String) As Label
             Dim l = Lbl(text)
-            l.Width = 26 : l.AutoSize = False
+            l.Width = 22 : l.AutoSize = False
             l.TextAlign = ContentAlignment.MiddleRight
             l.Margin = New Padding(0, 6, 2, 0)
             Return l
