@@ -11,6 +11,28 @@ Namespace Core
         Public Property Language As String = ""
         Public Property Channels As Integer
         Public Property IsAttachedPicture As Boolean
+        Public Property Title As String = ""
+        Public Property IsDefault As Boolean
+        Public Property IsForced As Boolean
+        ''' <summary>Αύξων αριθμός μέσα στο ίδιο είδος (0:s:N για υπότιτλους).</summary>
+        Public Property KindIndex As Integer
+
+        ''' <summary>Υπότιτλοι-εικόνα (Blu-ray PGS, DVD, DVB): δεν γίνονται κείμενο, καίγονται μόνο με overlay.</summary>
+        Public ReadOnly Property IsImageSubtitle As Boolean
+            Get
+                Return Kind = "subtitle" AndAlso (Codec = "hdmv_pgs_subtitle" OrElse Codec = "dvd_subtitle" OrElse Codec = "dvb_subtitle" OrElse Codec = "xsub")
+            End Get
+        End Property
+
+        ''' <summary>Σύντομη περιγραφή: "ell · Ελληνικά (SDH) · subrip · προεπιλογή".</summary>
+        Public Function Describe() As String
+            Dim parts As New List(Of String)
+            parts.Add("#" & (KindIndex + 1).ToString(CultureInfo.InvariantCulture))
+            If Language <> "" AndAlso Language <> "und" Then parts.Add(Language)
+            If Title <> "" Then parts.Add(Title)
+            parts.Add(Codec)
+            Return String.Join(" · ", parts)
+        End Function
     End Class
 
     ''' <summary>Πληροφορίες αρχείου από το ffprobe (-print_format json -show_format -show_streams).</summary>
@@ -69,6 +91,12 @@ Namespace Core
             End Get
         End Property
 
+        Public ReadOnly Property Subtitles As List(Of StreamInfo)
+            Get
+                Return Streams.Where(Function(s) s.Kind = "subtitle").ToList()
+            End Get
+        End Property
+
         Public ReadOnly Property SubtitleCodecs As IEnumerable(Of String)
             Get
                 Return Streams.Where(Function(s) s.Kind = "subtitle").Select(Function(s) s.Codec)
@@ -108,6 +136,7 @@ Namespace Core
                         Dim tags As JsonElement
                         If s.TryGetProperty("tags", tags) AndAlso tags.ValueKind = JsonValueKind.Object Then
                             si.Language = GetString(tags, "language")
+                            si.Title = GetString(tags, "title")
                             If si.Kind = "video" AndAlso info.Rotation = 0 Then
                                 Dim r = GetString(tags, "rotate")
                                 Dim rv As Integer
@@ -117,7 +146,10 @@ Namespace Core
                         Dim disp As JsonElement
                         If s.TryGetProperty("disposition", disp) AndAlso disp.ValueKind = JsonValueKind.Object Then
                             si.IsAttachedPicture = GetDouble(disp, "attached_pic") = 1
+                            si.IsDefault = GetDouble(disp, "default") = 1
+                            si.IsForced = GetDouble(disp, "forced") = 1
                         End If
+                        si.KindIndex = info.Streams.Where(Function(x) x.Kind = si.Kind).Count()
                         info.Streams.Add(si)
 
                         If si.Kind = "video" AndAlso Not si.IsAttachedPicture AndAlso info.VideoCodec = "" Then

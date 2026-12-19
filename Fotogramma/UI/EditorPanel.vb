@@ -202,7 +202,8 @@ Namespace UI
             binTabs.WrapContents = False
             binTabs.Margin = New Padding(4, 4, 4, 2)
             Dim binHint As New Label With {.AutoSize = True, .Margin = New Padding(8, 4, 4, 8), .Tag = "muted", .MaximumSize = New Size(240, 0)}
-            AddHandler mediaList.VisibleChanged, Sub() binHint.Text = If(mediaList.Visible, Loc.L("ed.bin.hint"), Loc.L("ed.fx.hint"))
+            ' Στο FX δεν χρειάζεται οδηγία (οι μικρογραφίες εξηγούν μόνες τους)· στα αρχεία μένει.
+            AddHandler mediaList.VisibleChanged, Sub() binHint.Visible = mediaList.Visible
             binHint.Text = Loc.L("ed.bin.hint")
             Dim binBody As New Panel With {.Dock = DockStyle.Fill, .Margin = New Padding(0)}
             binBody.Controls.Add(mediaList)

@@ -11,6 +11,61 @@ Namespace Core
         Public Property Encoder As String = ""
     End Class
 
+    ''' <summary>
+    ''' Επιλογή υποτίτλων για ένα αρχείο της μαζικής μετατροπής (αντί του κανόνα του preset):
+    ''' ποιοι μένουν ως κανονικοί υπότιτλοι και ποιος (αν υπάρχει) «καίγεται» μέσα στην εικόνα.
+    ''' </summary>
+    Public Class SubtitleChoice
+        ''' <summary>Δείκτες ροών (stream index) των υποτίτλων που μένουν.</summary>
+        Public Property Keep As New List(Of Integer)
+        ''' <summary>Δείκτης ροής του υπότιτλου που καίγεται, -1 = κανένας.</summary>
+        Public Property BurnIn As Integer = -1
+        ''' <summary>Υπότιτλος-κείμενο που καίγεται: εξαγμένος σε προσωρινό αρχείο (.ass/.srt) πριν τη μετατροπή.</summary>
+        Public Property BurnFile As String = ""
+
+        Public Function Clone() As SubtitleChoice
+            Return New SubtitleChoice With {.Keep = New List(Of Integer)(Keep), .BurnIn = BurnIn, .BurnFile = BurnFile}
+        End Function
+
+        ''' <summary>Η προεπιλογή του preset για ένα αρχείο (κανένας / πρώτος / όλοι, χωρίς κάψιμο).</summary>
+        Public Shared Function FromPreset(info As MediaInfo, p As Preset) As SubtitleChoice
+            Dim c As New SubtitleChoice
+            Dim subs = info.Subtitles
+            If p.SubtitleTracks = TrackSelection.All Then
+                c.Keep.AddRange(subs.Select(Function(x) x.Index))
+            ElseIf p.SubtitleTracks = TrackSelection.First AndAlso subs.Count > 0 Then
+                c.Keep.Add(subs(0).Index)
+            End If
+            Return c
+        End Function
+
+            ''' <summary>
+            ''' Μεταφέρει την επιλογή σε άλλο αρχείο (π.χ. επόμενο επεισόδιο): ίδια γλώσσα και ίδια σειρά μέσα στη γλώσσα,
+            ''' ή ίδια θέση όταν δεν υπάρχει γλώσσα.
+            ''' </summary>
+            Public Shared Function MapTo(src As MediaInfo, c As SubtitleChoice, dst As MediaInfo) As SubtitleChoice
+                Dim find = Function(index As Integer) As Integer
+                               Dim s = src.Subtitles.FirstOrDefault(Function(x) x.Index = index)
+                               If s Is Nothing Then Return -1
+                               Dim lang = s.Language
+                               If lang <> "" AndAlso lang <> "und" Then
+                                   Dim nth = src.Subtitles.Where(Function(x) x.Language = lang).ToList().IndexOf(s)
+                                   Dim same = dst.Subtitles.Where(Function(x) x.Language = lang).ToList()
+                                   If same.Count > 0 Then Return same(Math.Min(nth, same.Count - 1)).Index
+                                   Return -1
+                               End If
+                               Dim d = dst.Subtitles.FirstOrDefault(Function(x) x.KindIndex = s.KindIndex)
+                               Return If(d Is Nothing, -1, d.Index)
+                           End Function
+                Dim r As New SubtitleChoice With {.BurnIn = find(c.BurnIn)}
+                For Each k In c.Keep
+                    Dim m = find(k)
+                    If m >= 0 AndAlso Not r.Keep.Contains(m) Then r.Keep.Add(m)
+                Next
+                Return r
+            End Function
+    End Class
+
     ''' <summary>Χτίζει τα ορίσματα του ffmpeg για μετατροπή αρχείου με ένα preset.</summary>
     Public Module ConvertArgs
 
@@ -21,7 +76,7 @@ Namespace Core
         End Function
 
         Public Function Build(info As MediaInfo, p As Preset, outputPath As String, availableEncoders As ICollection(Of String),
-                              Optional cropValue As String = "") As BuildResult
+                              Optional cropValue As String = "", Optional subs As SubtitleChoice = Nothing) As BuildResult
             Dim r As New BuildResult
             p = AdaptForHdr(info, p, r)
             Dim a = r.Args
@@ -32,29 +87,47 @@ Namespace Core
             Dim isMp4Like = container = "mp4" OrElse container = "mov" OrElse container = "m4a"
             Dim audioOnly = p.IsAudioOnly OrElse Not info.HasVideo
 
+            ' --- υπότιτλοι: ποιοι μένουν, ποιος καίγεται ---
+            If subs Is Nothing Then subs = SubtitleChoice.FromPreset(info, p)
+            Dim burn = If(subs.BurnIn >= 0 AndAlso Not audioOnly, info.Streams.FirstOrDefault(Function(x) x.Index = subs.BurnIn AndAlso x.Kind = "subtitle"), Nothing)
+            If burn IsNot Nothing AndAlso p.VideoCodec = VideoCodecKind.Copy Then
+                r.Notes.Add("note.subs.burn.copy")
+                burn = Nothing
+            End If
+            If burn IsNot Nothing AndAlso Not burn.IsImageSubtitle AndAlso String.IsNullOrEmpty(subs.BurnFile) Then burn = Nothing
+            Dim burnImage = burn IsNot Nothing AndAlso burn.IsImageSubtitle
+
             ' --- αντιστοίχιση ροών ---
+            Dim vIdx = ""
             If Not audioOnly Then
                 Dim v = info.Streams.FirstOrDefault(Function(s) s.Kind = "video" AndAlso Not s.IsAttachedPicture)
-                a.AddRange({"-map", "0:" & If(v IsNot Nothing, v.Index.ToString(CultureInfo.InvariantCulture), "v:0")})
+                vIdx = "0:" & If(v IsNot Nothing, v.Index.ToString(CultureInfo.InvariantCulture), "v:0")
+                ' Με κάψιμο υπότιτλου-εικόνας η εικόνα βγαίνει από filter_complex ([vout]).
+                a.AddRange({"-map", If(burnImage, "[vout]", vIdx)})
             End If
             Dim wantAudio = p.AudioCodec <> AudioCodecKind.None AndAlso p.AudioTracks <> TrackSelection.None AndAlso info.HasAudio
             If wantAudio Then
                 a.AddRange({"-map", If(p.AudioTracks = TrackSelection.All, "0:a?", "0:a:0?")})
             End If
             Dim subCodec = ""
-            If Not audioOnly AndAlso p.SubtitleTracks <> TrackSelection.None AndAlso info.SubtitleCodecs.Any() Then
-                Dim chosen = If(p.SubtitleTracks = TrackSelection.All, info.SubtitleCodecs.ToList(), info.SubtitleCodecs.Take(1).ToList())
-                Dim allText = chosen.All(Function(c) TextSubCodecs.Contains(c))
+            Dim keep = If(audioOnly, New List(Of StreamInfo)(), info.Subtitles.Where(Function(x) subs.Keep.Contains(x.Index)).ToList())
+            If keep.Count > 0 Then
                 If container = "mkv" Then
                     subCodec = "copy"
-                ElseIf allText AndAlso (container = "mp4" OrElse container = "mov") Then
-                    subCodec = "mov_text"
-                ElseIf allText AndAlso container = "webm" Then
-                    subCodec = "webvtt"
                 Else
-                    r.Notes.Add("note.subs.skipped")
+                    ' mp4/mov/webm δέχονται μόνο υπότιτλους-κείμενο: οι υπότιτλοι-εικόνα παραλείπονται (μπορούν να καούν).
+                    Dim text = keep.Where(Function(x) TextSubCodecs.Contains(x.Codec)).ToList()
+                    If text.Count < keep.Count Then r.Notes.Add("note.subs.skipped")
+                    keep = text
+                    If keep.Count > 0 Then subCodec = If(container = "webm", "webvtt", If(container = "mp4" OrElse container = "mov", "mov_text", ""))
+                    If subCodec = "" AndAlso keep.Count > 0 Then
+                        r.Notes.Add("note.subs.skipped")
+                        keep.Clear()
+                    End If
                 End If
-                If subCodec <> "" Then a.AddRange({"-map", If(p.SubtitleTracks = TrackSelection.All, "0:s?", "0:s:0?")})
+                For Each sItem In keep
+                    a.AddRange({"-map", "0:" & sItem.Index.ToString(CultureInfo.InvariantCulture)})
+                Next
             End If
 
             ' --- βίντεο ---
@@ -77,7 +150,21 @@ Namespace Core
                     Dim vf = VideoFilters(info, p, cropValue)
                     ' HDR σε H.264 (SDR): tone mapping ώστε τα χρώματα να μη βγουν ξεθωριασμένα.
                     If info.IsHdr AndAlso Not p.KeepHdr Then vf.Add(ToneMapFilter(info))
-                    If vf.Count > 0 Then a.AddRange({"-vf", String.Join(",", vf)})
+                    If burn IsNot Nothing AndAlso Not burnImage Then
+                        ' Υπότιτλος-κείμενο: στο τελικό μέγεθος (πιο καθαρά γράμματα), πριν την αλλαγή fps.
+                        Dim at = vf.FindIndex(Function(x) x.StartsWith("fps=", StringComparison.Ordinal))
+                        Dim f = "subtitles=filename=" & SubtitleUtil.EscapeForFilter(subs.BurnFile)
+                        If at >= 0 Then vf.Insert(at, f) Else vf.Add(f)
+                    End If
+                    If burnImage Then
+                        ' Υπότιτλος-εικόνα (PGS/DVD): πάνω στην αρχική εικόνα, πριν το crop/scale.
+                        Dim chain = "[" & vIdx & "][0:" & burn.Index.ToString(CultureInfo.InvariantCulture) & "]overlay=eof_action=pass:format=auto"
+                        If vf.Count > 0 Then chain &= "," & String.Join(",", vf)
+                        a.AddRange({"-filter_complex", chain & "[vout]"})
+                    ElseIf vf.Count > 0 Then
+                        a.AddRange({"-vf", String.Join(",", vf)})
+                    End If
+                    If burn IsNot Nothing Then r.Notes.Add("note.subs.burned")
                 End If
                 Dim hx = Hdr(info, p, hw, r)
                 If hx.Cpu Then

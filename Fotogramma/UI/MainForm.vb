@@ -162,6 +162,12 @@ Namespace UI
             editor.SelectForDemo(kind)
         End Sub
 
+        Friend ReadOnly Property BatchForTest As BatchPanel
+            Get
+                Return batch
+            End Get
+        End Property
+
         Friend ReadOnly Property EditorForTest As EditorPanel
             Get
                 Return editor

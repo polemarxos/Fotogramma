@@ -1,0 +1,180 @@
+Option Strict On
+Imports System.IO
+Imports System.Text
+Imports System.Threading
+Imports Fotogramma.Core
+Imports Xunit
+
+''' <summary>Μαζική μετατροπή: επιλογή υποτίτλων ανά αρχείο και κάψιμο υποτίτλου στην εικόνα.</summary>
+Public Class SubtitleChoiceTests
+    Implements IClassFixture(Of FfmpegFixture)
+
+    Private ReadOnly F As FfmpegFixture
+
+    Public Sub New(f As FfmpegFixture)
+        Me.F = f
+    End Sub
+
+    Private Function Run(args As List(Of String), what As String) As RunResult
+        Dim res = New FfmpegRunner().RunAsync(F.Tools.FfmpegPath, args, 4, Nothing, CancellationToken.None).GetAwaiter().GetResult()
+        Assert.True(res.Success, what & Environment.NewLine & String.Join(" ", args) & Environment.NewLine & res.ErrorText)
+        Return res
+    End Function
+
+    ''' <summary>MKV με βίντεο, ήχο και δύο υπότιτλους (ell «ΓΕΙΑ ΣΟΥ», eng «HELLO») από 1 έως 4 δευτ.</summary>
+    Private Function TwoSubsMkv() As MediaInfo
+        Dim mkv = Path.Combine(F.Dir, "twosubs.mkv")
+        If Not File.Exists(mkv) Then
+            Dim el = Path.Combine(F.Dir, "el.srt"), en = Path.Combine(F.Dir, "en.srt")
+            File.WriteAllText(el, "1" & vbLf & "00:00:01,000 --> 00:00:04,000" & vbLf & "ΓΕΙΑ ΣΟΥ ΚΟΣΜΕ" & vbLf & vbLf, New UTF8Encoding(False))
+            File.WriteAllText(en, "1" & vbLf & "00:00:01,000 --> 00:00:04,000" & vbLf & "<i>HELLO WORLD</i>" & vbLf & vbLf, New UTF8Encoding(False))
+            Run(New List(Of String) From {"-y", "-f", "lavfi", "-i", "color=c=0x303030:s=640x360:r=25:d=5", "-f", "lavfi", "-i", "sine=d=5", "-i", el, "-i", en,
+                                          "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-c:s", "srt",
+                                          "-metadata:s:s:0", "language=ell", "-metadata:s:s:1", "language=eng", "-metadata:s:s:1", "title=English", mkv}, "make mkv")
+        End If
+        Return F.Tools.ProbeAsync(mkv, CancellationToken.None).GetAwaiter().GetResult()
+    End Function
+
+    <Fact>
+    Public Sub ParsesSubtitleStreams()
+        If Not F.Available Then Return
+        Dim info = TwoSubsMkv()
+        Assert.Equal(2, info.Subtitles.Count)
+        Assert.Equal("ell", info.Subtitles(0).Language)
+        Assert.Equal(1, info.Subtitles(1).KindIndex)
+        Assert.Equal("English", info.Subtitles(1).Title)
+        Assert.False(info.Subtitles(0).IsImageSubtitle)
+        Assert.Contains("eng", info.Subtitles(1).Describe())
+    End Sub
+
+    <Fact>
+    Public Sub KeepsChosenAndBurnsOther()
+        If Not F.Available Then Return
+        Dim info = TwoSubsMkv()
+        Dim ell = info.Subtitles(0), eng = info.Subtitles(1)
+        ' Λίστα ατακών
+        Dim srt = FfmpegRunner.CaptureAsync(F.Tools.FfmpegPath, SubtitleTracks.SrtToStdoutArgs(info, eng), CancellationToken.None).GetAwaiter().GetResult()
+        Dim cues = SubtitleTracks.ParseSrt(srt.StdOut)
+        Assert.Single(cues)
+        Assert.InRange(cues(0).Start, 0.95, 1.1)
+        Assert.Equal("HELLO WORLD", cues(0).Text)
+        ' Εξαγωγή του ελληνικού για κάψιμο
+        Dim burnFile = Path.Combine(F.Dir, "burn" & SubtitleTracks.ExtractExtension(ell))
+        Run(SubtitleTracks.ExtractArgs(info, ell, burnFile), "extract")
+        Assert.Contains("ΓΕΙΑ", File.ReadAllText(burnFile))
+
+        Dim choice As New SubtitleChoice With {.BurnIn = ell.Index, .BurnFile = burnFile}
+        choice.Keep.Add(eng.Index)
+        Dim preset = BuiltInPresets.All(True)(1)   ' H.264 MP4
+        Dim outPath = Path.Combine(F.Dir, "subs_out.mp4")
+        Dim b = ConvertArgs.Build(info, preset, outPath, New String() {}, "", choice)
+        Assert.Contains("note.subs.burned", b.Notes)
+        Assert.Contains("mov_text", b.Args)
+        Assert.Contains(b.Args, Function(x) x.Contains("subtitles=filename="))
+        Run(b.Args, "convert")
+        Dim outInfo = F.Tools.ProbeAsync(outPath, CancellationToken.None).GetAwaiter().GetResult()
+        Assert.Single(outInfo.Subtitles)
+        Assert.Equal("eng", outInfo.Subtitles(0).Language)
+
+        ' Το καμένο κείμενο φαίνεται: καρέ στο 2″ φωτεινότερο από καρέ στο 4,5″ (χωρίς υπότιτλο).
+        Assert.True(outInfo.Duration > 4.5, "duration " & outInfo.Duration)
+        Dim lit = Bright(outInfo, 2), dark = Bright(outInfo, 4.3)
+        Assert.True(lit > dark + 100, "burned text visible (" & lit & " vs " & dark & ")")
+
+        ' Δείγμα καρέ στο παράθυρο με τον υπότιτλο καμένο
+        Dim fr = FfmpegRunner.CaptureBytesAsync(F.Tools.FfmpegPath, SubtitleTracks.FrameArgs(info, ell, burnFile, 2, 320), CancellationToken.None).GetAwaiter().GetResult()
+        Assert.True(fr IsNot Nothing AndAlso fr.Length > 1000 AndAlso fr(0) = AscW("B"c))
+        Dim plain = FfmpegRunner.CaptureBytesAsync(F.Tools.FfmpegPath, SubtitleTracks.FrameArgs(info, Nothing, "", 2, 320), CancellationToken.None).GetAwaiter().GetResult()
+        Assert.True(Count(fr) > Count(plain) + 50, "preview frame shows the subtitle")
+    End Sub
+
+    <Fact>
+    Public Sub PresetRuleStillWorksWithoutChoice()
+        Dim info As New MediaInfo With {.Path = "x.mkv", .Duration = 10}
+        info.Streams.Add(New StreamInfo With {.Index = 0, .Kind = "video", .Codec = "h264"})
+        info.Streams.Add(New StreamInfo With {.Index = 1, .Kind = "subtitle", .Codec = "hdmv_pgs_subtitle", .KindIndex = 0})
+        info.Streams.Add(New StreamInfo With {.Index = 2, .Kind = "subtitle", .Codec = "subrip", .KindIndex = 1})
+        Dim p = BuiltInPresets.All(True)(1).Clone()
+        p.SubtitleTracks = TrackSelection.All
+        ' MP4: μόνο το κείμενο μένει
+        Dim b = ConvertArgs.Build(info, p, "o.mp4", New String() {})
+        Assert.Contains("0:2", b.Args)
+        Assert.DoesNotContain("0:1", b.Args)
+        Assert.Contains("note.subs.skipped", b.Notes)
+        ' Κάψιμο υπότιτλου-εικόνας: overlay σε filter_complex
+        Dim c As New SubtitleChoice With {.BurnIn = 1}
+        Dim b2 = ConvertArgs.Build(info, p, "o.mp4", New String() {}, "", c)
+        Dim fc = b2.Args(b2.Args.IndexOf("-filter_complex") + 1)
+        Assert.StartsWith("[0:0][0:1]overlay", fc)
+        Assert.Contains("[vout]", b2.Args)
+        Assert.DoesNotContain("-vf", b2.Args)
+        ' Αντιγραφή βίντεο: χωρίς κάψιμο
+        Dim cp = p.Clone() : cp.VideoCodec = VideoCodecKind.Copy
+        Dim b3 = ConvertArgs.Build(info, cp, "o.mkv", New String() {}, "", c)
+        Assert.Contains("note.subs.burn.copy", b3.Notes)
+    End Sub
+
+    <Fact>
+    Public Sub ParsesSrtInAnyCulture()
+        Dim old = Globalization.CultureInfo.CurrentCulture
+        Try
+            Globalization.CultureInfo.CurrentCulture = New Globalization.CultureInfo("el-GR")
+            Dim c = SubtitleTracks.ParseSrt("1" & vbCrLf & "00:01:02,5 --> 00:01:03,250" & vbCrLf & "<b>Γεια</b>" & vbCrLf & "σου" & vbCrLf)
+            Assert.Equal(62.5, c(0).Start, 3)
+            Assert.Equal(63.25, c(0).End, 3)
+            Assert.Equal("Γεια / σου", c(0).Text)
+        Finally
+            Globalization.CultureInfo.CurrentCulture = old
+        End Try
+    End Sub
+
+    Private Function Bright(info As MediaInfo, t As Double) As Integer
+        Dim args = SubtitleTracks.FrameArgs(info, Nothing, "", t, 640)
+        Dim bytes = FfmpegRunner.CaptureBytesAsync(F.Tools.FfmpegPath, args, CancellationToken.None).GetAwaiter().GetResult()
+        If bytes Is Nothing OrElse bytes.Length < 100 Then
+            Dim r = FfmpegRunner.CaptureAsync(F.Tools.FfmpegPath, args, CancellationToken.None).GetAwaiter().GetResult()
+            Assert.Fail("frame @" & t & ": " & String.Join(" ", args) & " → " & r.StdErr)
+        End If
+        Return Count(bytes)
+    End Function
+
+    ''' <summary>Πόσα «φωτεινά» pixel (γράμματα) έχει ένα BMP.</summary>
+    Private Shared Function Count(bmp As Byte()) As Integer
+        Dim off = BitConverter.ToInt32(bmp, 10)
+        Dim n = 0
+        For i = off To bmp.Length - 1 Step 3
+            If bmp(i) > 120 Then n += 1
+        Next
+        Return n
+    End Function
+End Class
+
+Public Class SubtitleMapTests
+    Private Shared Function Info(ParamArray langs As String()) As MediaInfo
+        Dim m As New MediaInfo With {.Path = "x.mkv"}
+        m.Streams.Add(New StreamInfo With {.Index = 0, .Kind = "video"})
+        m.Streams.Add(New StreamInfo With {.Index = 1, .Kind = "audio"})
+        For i = 0 To langs.Length - 1
+            m.Streams.Add(New StreamInfo With {.Index = 2 + i, .Kind = "subtitle", .Codec = "subrip", .Language = langs(i), .KindIndex = i})
+        Next
+        Return m
+    End Function
+
+    ''' <summary>«Ίδια επιλογή σε όλα»: το επόμενο επεισόδιο με άλλη σειρά υποτίτλων παίρνει τις ίδιες γλώσσες.</summary>
+    <Fact>
+    Public Sub MapsByLanguageThenPosition()
+        Dim a = Info("eng", "ell", "ell")
+        Dim c As New SubtitleChoice With {.BurnIn = 4}   ' το 2ο ελληνικό
+        c.Keep.Add(2)                                    ' αγγλικά
+        Dim b = Info("ell", "fre", "eng", "ell")
+        Dim m = SubtitleChoice.MapTo(a, c, b)
+        Assert.Equal({4}, m.Keep.ToArray())              ' eng → θέση 3 (index 4)
+        Assert.Equal(5, m.BurnIn)                        ' 2ο ell → index 5
+        Dim none = SubtitleChoice.MapTo(a, c, Info("ger"))
+        Assert.Empty(none.Keep)
+        Assert.Equal(-1, none.BurnIn)
+        ' Χωρίς γλώσσες: ίδια θέση
+        Dim m2 = SubtitleChoice.MapTo(Info("", ""), New SubtitleChoice With {.BurnIn = 3}, Info("", "", ""))
+        Assert.Equal(3, m2.BurnIn)
+    End Sub
+End Class

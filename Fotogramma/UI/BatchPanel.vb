@@ -26,6 +26,8 @@ Namespace UI
         Public Property Notes As New List(Of String)
         Public Property Item As ListViewItem
         Public Property Runner As FfmpegRunner
+        ''' <summary>Επιλογή υποτίτλων του χρήστη· Nothing = ο κανόνας του preset.</summary>
+        Public Property Subs As SubtitleChoice
     End Class
 
     ''' <summary>Καρτέλα μαζικής μετατροπής.</summary>
@@ -91,6 +93,8 @@ Namespace UI
             lv.Columns.Add(Loc.L("batch.col.status"), 150)
             lv.Columns.Add(Loc.L("batch.col.progress"), 140)
             lv.Columns.Add(Loc.L("batch.col.output"), 260)
+            lv.Columns.Add(Loc.L("batch.col.subs"), 170)
+            lv.Columns(6).DisplayIndex = 3   ' δίπλα στο «Βίντεο»
             AddHandler lv.DrawColumnHeader, AddressOf DrawHeader
             AddHandler lv.DrawItem, Sub(s, e) e.DrawDefault = False
             AddHandler lv.DrawSubItem, AddressOf DrawSubItem
@@ -100,6 +104,22 @@ Namespace UI
                                        If e.KeyCode = Keys.Delete Then RemoveSelected()
                                    End Sub
             AddHandler lv.DoubleClick, AddressOf ShowJobDetails
+            ' Κλικ στη στήλη «Υπότιτλοι» ή δεξί κλικ → «Υπότιτλοι…»
+            AddHandler lv.MouseUp, Sub(s, e)
+                                       Dim hit = lv.HitTest(e.Location)
+                                       If hit.Item Is Nothing Then Return
+                                       Dim job = DirectCast(hit.Item.Tag, BatchJob)
+                                       If e.Button = MouseButtons.Left AndAlso hit.SubItem IsNot Nothing AndAlso hit.Item.SubItems.IndexOf(hit.SubItem) = SubsCol Then
+                                           If job.Info IsNot Nothing AndAlso job.Info.Subtitles.Count > 0 Then EditSubtitles(job)
+                                       ElseIf e.Button = MouseButtons.Right Then
+                                           Dim m As New ContextMenuStrip
+                                           Dim it = m.Items.Add(Loc.L("subs.menu"), Nothing, Sub() EditSubtitles(job))
+                                           it.Enabled = job.Info IsNot Nothing AndAlso job.Info.Subtitles.Count > 0 AndAlso job.Status <> JobStatus.Running
+                                           m.Items.Add(Loc.L("batch.details"), Nothing, Sub() ShowJobDetails(Nothing, EventArgs.Empty))
+                                           Theme.Apply(m)
+                                           m.Show(lv, e.Location)
+                                       End If
+                                   End Sub
 
             btnAddFiles = Btn(Loc.L("batch.addfiles"), AddressOf AddFilesClick)
             btnAddFolder = Btn(Loc.L("batch.addfolder"), AddressOf AddFolderClick)
@@ -234,6 +254,19 @@ Namespace UI
         End Sub
 
         ''' <summary>Δείγμα λίστας για τα στιγμιότυπα του CI (χωρίς αρχεία).</summary>
+        ' ---------- για τον αυτόματο έλεγχο του GUI ----------
+        Friend Sub AddPathsForTest(paths As String())
+            AddPaths(paths)
+        End Sub
+        Friend ReadOnly Property JobsForTest As List(Of BatchJob)
+            Get
+                Return _jobs
+            End Get
+        End Property
+        Friend Function SubsCellForTest(job As BatchJob) As String
+            Return job.Item.SubItems(SubsCol).Text
+        End Function
+
         Friend Sub AddDemoJobs()
             Dim demo = {("Διακοπές 2026.mp4", JobStatus.Done, 1.0, 754.0), ("Γάμος – βίντεο.mkv", JobStatus.Running, 0.45, 3605.0),
                         ("clip_003.mov", JobStatus.Failed, 0.12, 42.0), ("Συναυλία.avi", JobStatus.Waiting, 0.0, 1820.0)}
@@ -242,7 +275,7 @@ Namespace UI
                 info.Streams.Add(New StreamInfo With {.Kind = "video", .Codec = "h264"})
                 Dim job As New BatchJob With {.Path = info.Path, .Info = info, .Status = d.Item2, .Progress = d.Item3,
                                               .OutputPath = If(d.Item2 = JobStatus.Waiting, "", "C:\Videos\" & IO.Path.GetFileNameWithoutExtension(d.Item1) & "_fotogramma.mp4")}
-                job.Item = New ListViewItem({d.Item1, TimeUtil.ToDisplay(d.Item4, False), "1920×1080 h264", "", "", ""}) With {.Tag = job}
+                job.Item = New ListViewItem({d.Item1, TimeUtil.ToDisplay(d.Item4, False), "1920×1080 h264", "", "", "", ""}) With {.Tag = job}
                 _jobs.Add(job)
                 lv.Items.Add(job.Item)
                 RefreshJob(job)
@@ -273,6 +306,7 @@ Namespace UI
         End Sub
 
         Private Sub PresetChanged(sender As Object, e As EventArgs)
+            RefreshSubsCells()
             If _loadingPresets Then Return
             Dim p = TryCast(cbPreset.SelectedItem, Preset)
             If p IsNot Nothing Then
@@ -587,7 +621,7 @@ Namespace UI
             For Each f In files
                 If _jobs.Any(Function(j) String.Equals(j.Path, f, StringComparison.OrdinalIgnoreCase) AndAlso j.Status = JobStatus.Waiting) Then Continue For
                 Dim job As New BatchJob With {.Path = f}
-                job.Item = New ListViewItem({Path.GetFileName(f), "", "", Loc.L("job.waiting"), "", ""}) With {.Tag = job, .ToolTipText = f}
+                job.Item = New ListViewItem({Path.GetFileName(f), "", "", Loc.L("job.waiting"), "", "", ""}) With {.Tag = job, .ToolTipText = f}
                 _jobs.Add(job)
                 lv.Items.Add(job.Item)
                 added += 1
@@ -604,6 +638,7 @@ Namespace UI
                 job.Info = Await AppState.Tools.ProbeAsync(job.Path, CancellationToken.None)
                 If job.Item.ListView Is Nothing Then Return
                 job.Item.SubItems(1).Text = TimeUtil.ToDisplay(job.Info.Duration, False)
+                job.Item.SubItems(SubsCol).Text = SubsCellText(job)
                 job.Item.SubItems(2).Text = If(job.Info.HasVideo, job.Info.DisplayWidth.ToString() & "×" & job.Info.DisplayHeight.ToString() & " " & job.Info.VideoCodec & If(job.Info.IsHdr, " · " & job.Info.HdrLabel, ""), Loc.L("batch.audioonly") & " " & job.Info.AudioCodec)
                 UpdateTotals()
             Catch ex As Exception
@@ -711,6 +746,7 @@ Namespace UI
                 Return
             End If
             Dim color = Theme.Fore
+            If e.ColumnIndex = SubsCol AndAlso job?.Info IsNot Nothing AndAlso job.Info.Subtitles.Count > 0 Then color = Theme.Highlight   ' πατιέται
             If e.ColumnIndex = 3 AndAlso job IsNot Nothing Then
                 Select Case job.Status
                     Case JobStatus.Done : color = Theme.Success
@@ -722,6 +758,82 @@ Namespace UI
             TextRenderer.DrawText(e.Graphics, e.SubItem.Text, lv.Font, Rectangle.Inflate(e.Bounds, -4, 0), color,
                                   TextFormatFlags.VerticalCenter Or TextFormatFlags.Left Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
         End Sub
+
+        ' ---------------- Υπότιτλοι ανά αρχείο ----------------
+
+        Private Const SubsCol As Integer = 6
+
+        ''' <summary>Τι δείχνει η στήλη «Υπότιτλοι»: «2 από 3 · κάψιμο: ell», ή «—» αν το αρχείο δεν έχει.</summary>
+        Private Function SubsCellText(job As BatchJob) As String
+            If job.Info Is Nothing Then Return ""
+            Dim subs = job.Info.Subtitles
+            If subs.Count = 0 Then Return Loc.L("subs.none")
+            Dim p = TryCast(cbPreset.SelectedItem, Preset)
+            Dim c = If(job.Subs, If(p IsNot Nothing, SubtitleChoice.FromPreset(job.Info, p), New SubtitleChoice()))
+            Dim kept = subs.Where(Function(x) c.Keep.Contains(x.Index)).Select(Function(x) If(x.Language <> "" AndAlso x.Language <> "und", x.Language, "#" & (x.KindIndex + 1).ToString())).ToList()
+            Dim t = Loc.L("subs.cell", kept.Count, subs.Count) & If(kept.Count > 0, " (" & String.Join(", ", kept) & ")", "")
+            Dim b = subs.FirstOrDefault(Function(x) x.Index = c.BurnIn)
+            If b IsNot Nothing Then t &= " · " & Loc.L("subs.cell.burn", If(b.Language <> "" AndAlso b.Language <> "und", b.Language, "#" & (b.KindIndex + 1).ToString()))
+            Return t
+        End Function
+
+        Private Sub RefreshSubsCells()
+            For Each j In _jobs
+                If j.Item?.ListView Is Nothing OrElse j.Item.SubItems.Count <= SubsCol Then Continue For
+                Dim t = SubsCellText(j)
+                If j.Item.SubItems(SubsCol).Text <> t Then j.Item.SubItems(SubsCol).Text = t
+            Next
+        End Sub
+
+        Private Async Sub EditSubtitles(job As BatchJob)
+            If job Is Nothing OrElse job.Status = JobStatus.Running OrElse job.Status = JobStatus.Analyzing Then Return
+            If Not AppState.Tools.IsAvailable Then
+                AppState.ShowError(FindForm(), Loc.L("err.noffmpeg"))
+                Return
+            End If
+            Try
+                If job.Info Is Nothing Then job.Info = Await AppState.Tools.ProbeAsync(job.Path, CancellationToken.None)
+            Catch ex As Exception
+                AppState.ShowError(FindForm(), ex.Message)
+                Return
+            End Try
+            If job.Info.Subtitles.Count = 0 Then Return
+            Dim p = EffectivePreset()
+            If p Is Nothing Then Return
+            Dim others = _jobs.Where(Function(j) j IsNot job AndAlso j.Status <> JobStatus.Running AndAlso j.Status <> JobStatus.Analyzing).ToList()
+            Using dlg As New SubtitleDialog(job.Info, p, job.Subs, others.Count)
+                If dlg.ShowDialog(FindForm()) <> DialogResult.OK OrElse dlg.Result Is Nothing Then Return
+                job.Subs = dlg.Result
+                AppLog.Write("subs: " & Path.GetFileName(job.Path) & " keep=" & String.Join(",", job.Subs.Keep) & " burn=" & job.Subs.BurnIn)
+                If dlg.ApplyToAll Then
+                    For Each o In others
+                        Try
+                            If o.Info Is Nothing Then o.Info = Await AppState.Tools.ProbeAsync(o.Path, CancellationToken.None)
+                            o.Subs = SubtitleChoice.MapTo(job.Info, job.Subs, o.Info)
+                        Catch
+                        End Try
+                    Next
+                End If
+            End Using
+            RefreshSubsCells()
+            lv.Invalidate()
+        End Sub
+
+        ''' <summary>Πριν τη μετατροπή: εξαγωγή του υπότιτλου-κειμένου που θα καεί σε προσωρινό αρχείο.</summary>
+        Private Async Function PrepareSubsAsync(job As BatchJob, ct As CancellationToken) As Task(Of SubtitleChoice)
+            If job.Subs Is Nothing Then Return Nothing
+            Dim c = job.Subs.Clone()
+            Dim s = job.Info.Subtitles.FirstOrDefault(Function(x) x.Index = c.BurnIn)
+            If s Is Nothing OrElse s.IsImageSubtitle Then Return c
+            Directory.CreateDirectory(AppPaths.TempDir)
+            c.BurnFile = Path.Combine(AppPaths.TempDir, "burn_" & Guid.NewGuid().ToString("N").Substring(0, 10) & SubtitleTracks.ExtractExtension(s))
+            Dim r = Await FfmpegRunner.CaptureAsync(AppState.Tools.FfmpegPath, SubtitleTracks.ExtractArgs(job.Info, s, c.BurnFile), ct, 300000)
+            If r.ExitCode <> 0 OrElse Not File.Exists(c.BurnFile) Then
+                AppLog.Write("subtitle extract failed: " & r.StdErr)
+                c.BurnFile = ""
+            End If
+            Return c
+        End Function
 
         ' ---------------- Εκτέλεση ----------------
 
@@ -762,6 +874,7 @@ Namespace UI
 
         Private Sub UpdateTotals()
             UpdateSourceLabels()
+            RefreshSubsCells()
             Dim total = _jobs.Count
             Dim done = _jobs.Where(Function(j) j.Status = JobStatus.Done).Count()
             Dim failed = _jobs.Where(Function(j) j.Status = JobStatus.Failed).Count()
@@ -887,7 +1000,8 @@ Namespace UI
                     job.OutputPath = OutputNaming.UniquePath(job.Path, outDir, AppState.Settings.OutputSuffix, ext, reserved)
                     reserved.Add(job.OutputPath)
                 End SyncLock
-                Dim build = ConvertArgs.Build(job.Info, p, job.OutputPath, AppState.AvailableEncoders, crop)
+                Dim subs = Await PrepareSubsAsync(job, ct)
+                Dim build = ConvertArgs.Build(job.Info, p, job.OutputPath, AppState.AvailableEncoders, crop, subs)
                 job.Notes.AddRange(build.Notes)
                 job.Status = JobStatus.Running
                 RefreshJob(job)
@@ -897,7 +1011,7 @@ Namespace UI
                     ' Η κάρτα γραφικών υπάρχει αλλά δεν δέχτηκε τις ρυθμίσεις (π.χ. 10-bit σε παλιά κάρτα): ξανά με CPU.
                     Dim cpu = p.Clone()
                     cpu.Hardware = HardwareKind.Cpu
-                    build = ConvertArgs.Build(job.Info, cpu, job.OutputPath, AppState.AvailableEncoders, crop)
+                    build = ConvertArgs.Build(job.Info, cpu, job.OutputPath, AppState.AvailableEncoders, crop, subs)
                     job.Notes.Add("note.gpufailed")
                     job.Progress = 0
                     RefreshJob(job)
@@ -907,13 +1021,14 @@ Namespace UI
                     ' Το ffmpeg δεν δέχτηκε το Dolby Vision (π.χ. παλιά έκδοση): ξανά κρατώντας μόνο το HDR.
                     Dim noDv = p.Clone()
                     noDv.KeepDolbyVision = False
-                    build = ConvertArgs.Build(job.Info, noDv, job.OutputPath, AppState.AvailableEncoders, crop)
+                    build = ConvertArgs.Build(job.Info, noDv, job.OutputPath, AppState.AvailableEncoders, crop, subs)
                     job.Notes.Remove("note.dv.kept")
                     job.Notes.Add("note.dv.failed")
                     job.Progress = 0
                     RefreshJob(job)
                     result = Await RunFfmpegAsync(job, build.Args, ct)
                 End If
+                If subs IsNot Nothing AndAlso subs.BurnFile <> "" Then TryDelete(subs.BurnFile)
                 If result.Cancelled Then
                     job.Status = JobStatus.Cancelled
                     TryDelete(job.OutputPath)
