@@ -98,7 +98,8 @@ Namespace UI
             mFile.DropDownItems.Add(Loc.L("menu.exit"), Nothing, Sub() Close())
 
             Dim mTools As New ToolStripMenuItem(Loc.L("menu.tools"))
-            mTools.DropDownItems.Add(Loc.L("batch.preset.import"), Nothing, Sub() BatchPanel.ImportHandBrake(Me))
+            mTools.DropDownItems.Add(Loc.L("menu.presets.import"), Nothing, Sub() BatchPanel.ImportPresets(Me))
+            mTools.DropDownItems.Add(Loc.L("menu.presets.export"), Nothing, Sub() BatchPanel.ExportPresets(Me, Nothing))
             mTools.DropDownItems.Add(Loc.L("menu.ffmpeg.update"), Nothing, Async Sub() Await UpdateFfmpegAsync(True))
             mTools.DropDownItems.Add(Loc.L("menu.gpu.redetect"), Nothing, Async Sub()
                                                                               lblGpu.Text = Loc.L("gpu.detecting")
@@ -120,6 +121,7 @@ Namespace UI
             mHelp.DropDownItems.Add(Loc.L("menu.checkupdates"), Nothing, Async Sub() Await CheckAppUpdateAsync(True))
             mHelp.DropDownItems.Add(Loc.L("menu.github"), Nothing, Sub() OpenUrl("https://github.com/" & AppUpdater.Repo))
             mHelp.DropDownItems.Add(New ToolStripSeparator())
+            mHelp.DropDownItems.Add(Loc.L("menu.copylog"), Nothing, Async Sub() Await CopyDebugLogAsync())
             mHelp.DropDownItems.Add(Loc.L("menu.about"), Nothing, Sub() ShowAbout())
 
             mainMenu.Items.AddRange({mFile, mTools, mHelp})
@@ -203,6 +205,46 @@ Namespace UI
                 Await CheckAppUpdateAsync(False)
             End If
         End Sub
+
+        ''' <summary>Αναφορά για αποσφαλμάτωση στο πρόχειρο: έκδοση, σύστημα, ffmpeg, κάρτα γραφικών και οι τελευταίες εντολές/σφάλματα.</summary>
+        Private Async Function CopyDebugLogAsync() As Task
+            Dim sb As New System.Text.StringBuilder()
+            sb.AppendLine("Fotogramma " & AppVersion())
+            sb.AppendLine("OS: " & Environment.OSVersion.VersionString & If(Environment.Is64BitOperatingSystem, " x64", "") & " · .NET " & Environment.Version.ToString())
+            sb.AppendLine("Culture: " & Globalization.CultureInfo.CurrentCulture.Name & " · UI: " & Loc.Language & " · " & If(Theme.Dark, "dark", "light"))
+            sb.AppendLine("App folder: " & AppContext.BaseDirectory)
+            sb.AppendLine("Admin: " & IsElevated().ToString())
+            If AppState.Tools.IsAvailable Then
+                Dim v = ""
+                Try
+                    v = Await AppState.Tools.VersionAsync(CancellationToken.None)
+                Catch
+                End Try
+                sb.AppendLine("ffmpeg: " & v & " · " & AppState.Tools.FfmpegPath)
+            Else
+                sb.AppendLine("ffmpeg: not found")
+            End If
+            sb.AppendLine("Encoders: " & If(AppState.AvailableEncoders.Count = 0, "(none)", String.Join(", ", AppState.AvailableEncoders.OrderBy(Function(x) x))))
+            sb.AppendLine("Presets: " & AppState.Presets.Count.ToString() & " · last: " & AppState.Settings.LastPreset)
+            sb.AppendLine(New String("-"c, 60))
+            sb.AppendLine(AppLog.Snapshot())
+            Try
+                Clipboard.SetText(sb.ToString())
+                AppState.ShowInfo(Me, Loc.L("log.copied"))
+            Catch ex As Exception
+                AppState.ShowError(Me, ex.Message)
+            End Try
+        End Function
+
+        Private Shared Function IsElevated() As Boolean
+            Try
+                Using id = Security.Principal.WindowsIdentity.GetCurrent()
+                    Return New Security.Principal.WindowsPrincipal(id).IsInRole(Security.Principal.WindowsBuiltInRole.Administrator)
+                End Using
+            Catch
+                Return False
+            End Try
+        End Function
 
         ''' <summary>Αυτόματοι έλεγχοι το πολύ κάθε 12 ώρες (λιγότερες κλήσεις στο GitHub, λιγότερες εγγραφές).</summary>
         Private Shared Function DueForCheck(lastUtc As DateTime) As Boolean

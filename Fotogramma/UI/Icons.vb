@@ -294,6 +294,68 @@ Namespace UI
     End Class
 
     ''' <summary>Ενότητα με τίτλο και λεπτή γραμμή (αντί για GroupBox).</summary>
+    ''' <summary>«Κάρτα» του Inspector: τίτλος και γραμμές ετικέτα–ρύθμιση με σταθερή στήλη ετικετών.</summary>
+    Public Class InspectorCard
+        Inherits Panel
+
+        Public ReadOnly Grid As New TableLayoutPanel With {.ColumnCount = 2, .AutoSize = True, .AutoSizeMode = AutoSizeMode.GrowAndShrink, .Dock = DockStyle.Top, .Margin = New Padding(0)}
+        Private ReadOnly _title As Label
+
+        Public Const LabelWidth As Integer = 92
+
+        Public Sub New(title As String, width As Integer)
+            Tag = "card"
+            AutoSize = True
+            AutoSizeMode = AutoSizeMode.GrowAndShrink
+            Padding = New Padding(10, 6, 10, 8)
+            Margin = New Padding(0, 0, 0, 8)
+            MinimumSize = New Size(width, 0)
+            MaximumSize = New Size(width, 0)
+            Grid.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, LabelWidth))
+            Grid.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
+            Grid.Width = width - Padding.Horizontal
+            Grid.MinimumSize = New Size(width - Padding.Horizontal, 0)
+            Grid.MaximumSize = New Size(width - Padding.Horizontal, 0)
+            _title = New Label With {.Text = If(title, "").ToUpperInvariant(), .AutoSize = True, .Tag = "muted", .Margin = New Padding(0, 2, 0, 6),
+                                     .Font = New Font("Segoe UI Semibold", 8.25F)}
+            Grid.RowCount = 1
+            Grid.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+            Grid.Controls.Add(_title, 0, 0)
+            Grid.SetColumnSpan(_title, 2)
+            Controls.Add(Grid)
+        End Sub
+
+        ''' <summary>Μια γραμμή: ετικέτα (Nothing = όλο το πλάτος) και ρύθμιση. Τα πεδία κειμένου/λίστες απλώνονται σε όλο το πλάτος.</summary>
+        Public Sub AddRow(label As String, c As Control)
+            Dim r = Grid.RowCount
+            Grid.RowCount += 1
+            Grid.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+            Dim stretch = TypeOf c Is ComboBox OrElse TypeOf c Is TrackBar OrElse (TypeOf c Is TextBox AndAlso Not DirectCast(c, TextBox).Multiline)
+            If stretch Then
+                c.Anchor = AnchorStyles.Left Or AnchorStyles.Right
+                c.MinimumSize = New Size(60, 0)
+            End If
+            If label Is Nothing Then
+                c.Margin = New Padding(0, 2, 0, 4)
+                Grid.Controls.Add(c, 0, r)
+                Grid.SetColumnSpan(c, 2)
+            Else
+                Dim l As New Label With {.Text = label, .AutoSize = True, .Tag = "muted", .Anchor = AnchorStyles.Left,
+                                         .MaximumSize = New Size(LabelWidth - 4, 0), .Margin = New Padding(0, 4, 4, 4)}
+                Grid.Controls.Add(l, 0, r)
+                If stretch Then c.Margin = New Padding(0, 3, 0, 3)
+                Grid.Controls.Add(c, 1, r)
+            End If
+        End Sub
+
+        Protected Overrides Sub OnPaint(e As PaintEventArgs)
+            MyBase.OnPaint(e)
+            Using p As New Pen(Theme.Border)
+                e.Graphics.DrawRectangle(p, 0, 0, Width - 1, Height - 1)
+            End Using
+        End Sub
+    End Class
+
     Public Class SectionPanel
         Inherits TableLayoutPanel
 

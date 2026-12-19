@@ -97,9 +97,14 @@ Namespace Core
                 Try
                     Dim pix = If(enc.EndsWith("_qsv"), "nv12", "yuv420p")
                     Dim r = Await FfmpegRunner.CaptureAsync(FfmpegPath,
-                        {"-hide_banner", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:r=25:d=0.2",
+                        {"-hide_banner", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=640x360:r=25:d=0.2",
                          "-pix_fmt", pix, "-c:v", enc, "-frames:v", "3", "-f", "null", "-"}, ct, 20000).ConfigureAwait(False)
-                    If r.ExitCode = 0 Then found.Add(enc)
+                    If r.ExitCode = 0 Then
+                        found.Add(enc)
+                        AppLog.Write("encoder ok: " & enc)
+                    Else
+                        AppLog.Write("encoder test failed: " & enc & " (exit " & r.ExitCode.ToString() & ")" & Environment.NewLine & "    " & AppLog.Tail(r.StdErr, 8))
+                    End If
                 Catch ex As OperationCanceledException
                     If ct.IsCancellationRequested Then Throw
                 Catch

@@ -27,6 +27,7 @@ Module Program
 
     Private Sub ShowCrash(ex As Exception)
         If ex Is Nothing Then Return
+        Core.AppLog.Write(ex, "unhandled")
         Try
             Dim log = IO.Path.Combine(Core.AppPaths.DataDir, "error.log")
             IO.Directory.CreateDirectory(Core.AppPaths.DataDir)

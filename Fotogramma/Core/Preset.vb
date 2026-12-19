@@ -91,6 +91,11 @@ Namespace Core
         ''' οπότε το βίντεο κωδικοποιείται με CPU. Το HDR (HDR10/HLG) κρατιέται πάντα, όποιος κι αν είναι ο encoder.
         ''' </summary>
         Public Property KeepDolbyVision As Boolean
+        ''' <summary>
+        ''' Κράτα το HDR όταν η πηγή είναι HDR (HDR10, HLG, Dolby Vision): 10-bit, BT.2020, και H.264 → H.265 αυτόματα.
+        ''' False: μετατροπή σε SDR με tone mapping.
+        ''' </summary>
+        Public Property KeepHdr As Boolean = True
 
         Public ReadOnly Property IsAudioOnly As Boolean
             Get

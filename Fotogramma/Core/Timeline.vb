@@ -607,6 +607,12 @@ Namespace Core
                 Dim a = cut.Value.A, b = cut.Value.B
                 dur = Math.Max(0.1, Math.Min(dur, Math.Min(a.Duration, b.Duration)))
                 s = Math.Max(0, cut.Value.T - dur / 2)
+            Else
+                ' Μέσα στο βίντεο: αν η κεφαλή είναι στο τέλος, το εφέ μπαίνει στα τελευταία δευτερόλεπτα.
+                Dim videoEnd = p.TracksOf(TrackKind.Video).SelectMany(Function(t) t.Clips).Select(Function(x) x.End).DefaultIfEmpty(0).Max()
+                If videoEnd <= 0 Then Return Nothing
+                dur = Math.Max(0.1, Math.Min(dur, videoEnd))
+                s = Math.Max(0, Math.Min(s, videoEnd - dur))
             End If
             Dim e = s + dur
             Dim free = Function(t As Track) Not t.Clips.Any(Function(x) x.Start < e - 0.001 AndAlso x.End > s + 0.001)

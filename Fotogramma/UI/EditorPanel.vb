@@ -41,6 +41,8 @@ Namespace UI
         Private ReadOnly cbPreset As ComboBox = Combo(260)
         Private ReadOnly pb As New ProgressBar With {.Width = 220, .Height = 14, .Maximum = 1000, .Margin = New Padding(6, 8, 6, 4), .Visible = False}
         Private ReadOnly lblStatus As New Label With {.AutoSize = True, .Margin = New Padding(6, 7, 6, 4), .Tag = "muted"}
+        Private ReadOnly lblExportSum As New Label With {.AutoSize = True, .Margin = New Padding(4, 3, 8, 2), .Tag = "muted"}
+        Private ReadOnly chkHdrEd As New CheckBox With {.AutoSize = True, .Margin = New Padding(4, 1, 4, 0), .Visible = False}
         Private ReadOnly tip As New ToolTip With {.InitialDelay = 400}
         Private btnPlay, btnUndo, btnRedo, btnLink, btnSnap, btnCancel, btnExport, btnFiles, btnFx As IconButton
         Private ReadOnly exportMenu As New ContextMenuStrip
@@ -63,6 +65,7 @@ Namespace UI
         Private _lastCancelled As Boolean
         Private _loadingPresets As Boolean
         Private ReadOnly _presetsHandler As EventHandler
+        Private ReadOnly _encodersHandler As EventHandler
 
         Public Event Finished As EventHandler(Of String)
         Public Event TitleChanged As EventHandler
@@ -91,8 +94,9 @@ Namespace UI
             AllowDrop = True
 
             ' ===== Πάνω εργαλειοθήκη =====
-            btnUndo = IconBtn(Icons.Undo, Loc.L("ed.tb.undo"), Sub() DoUndo(), tip)
-            btnRedo = IconBtn(Icons.Redo, Loc.L("ed.tb.redo"), Sub() DoRedo(), tip)
+            ' Αναίρεση/επανάληψη με κείμενο, ώστε να φαίνονται καθαρά.
+            btnUndo = DirectCast(Btn(Loc.L("ed.tb.undo.short"), Sub() DoUndo(), False, tip, Loc.L("ed.tb.undo"), Icons.Undo), IconButton)
+            btnRedo = DirectCast(Btn(Loc.L("ed.tb.redo.short"), Sub() DoRedo(), False, tip, Loc.L("ed.tb.redo"), Icons.Redo), IconButton)
             Dim left = Flow(
                 IconBtn(Icons.NewDoc, Loc.L("ed.tb.new"), Sub() NewProject(), tip),
                 IconBtn(Icons.OpenFile, Loc.L("ed.tb.open"), Sub() OpenProject(), tip),
@@ -107,11 +111,23 @@ Namespace UI
                                                    IconBtn(Icons.Add, Loc.L("ed.preset.new"), Sub() NewExportPreset(), tip),
                                                    IconBtn(Icons.Edit, Loc.L("ed.preset.edit"), Sub() EditExportPreset(), tip),
                                                    cbPreset, Lbl(Loc.L("ed.preset"), True)})
-            Dim topBar As New TableLayoutPanel With {.Dock = DockStyle.Top, .ColumnCount = 2, .AutoSize = True, .Padding = New Padding(6, 4, 6, 4)}
+            ' Κάτω από το preset: τι ακριβώς θα βγει (ανάλυση, fps, κωδικοποιητής, HDR) και η επιλογή HDR.
+            chkHdrEd.Text = Loc.L("ed.hdr")
+            chkHdrEd.Checked = AppState.Settings.KeepHdr
+            tip.SetToolTip(chkHdrEd, Loc.L("ed.hdr.tip"))
+            AddHandler chkHdrEd.CheckedChanged, Sub()
+                                                    AppState.Settings.KeepHdr = chkHdrEd.Checked
+                                                    AppState.Settings.Save()
+                                                    UpdateExportSummary()
+                                                End Sub
+            Dim right2 As New FlowLayoutPanel With {.FlowDirection = FlowDirection.RightToLeft, .AutoSize = True, .WrapContents = False, .Dock = DockStyle.Fill, .Margin = New Padding(0)}
+            right2.Controls.AddRange(New Control() {lblExportSum, chkHdrEd})
+            Dim topBar As New TableLayoutPanel With {.Dock = DockStyle.Top, .ColumnCount = 2, .RowCount = 2, .AutoSize = True, .Padding = New Padding(6, 4, 6, 2)}
             topBar.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
             topBar.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
             topBar.Controls.Add(left, 0, 0)
             topBar.Controls.Add(right, 1, 0)
+            topBar.Controls.Add(right2, 1, 1)
 
             exportMenu.Items.Add(Loc.L("ed.ex.video"), Nothing, Sub() ExportVideo(False))
             miFast = New ToolStripMenuItem(Loc.L("ed.ex.fast"), Nothing, Sub() ExportVideo(True))
@@ -293,6 +309,7 @@ Namespace UI
             AddHandler timeline.HeaderMenuRequested, AddressOf ShowHeaderMenu
             AddHandler timeline.FilesDropped, Sub(s, d) AddFiles(d.Paths, d.Time, d.Track)
             AddHandler timeline.EffectDropped, Sub(s, d) AddEffectAt(d.Id, d.Time, d.Track)
+            AddHandler timeline.CutClicked, Sub(s, d) ShowCutMenu(d.A, d.B, d.Location)
             AddHandler inspector.Changing, Sub(s, key) BeginEdit(key)
             AddHandler inspector.Changed, Sub() EndEdit(False)
             AddHandler inspector.AutoCropRequested, AddressOf AutoCrop
@@ -310,9 +327,12 @@ Namespace UI
                                                           Dim p = TryCast(cbPreset.SelectedItem, Preset)
                                                           If p IsNot Nothing Then tip.SetToolTip(cbPreset, BatchPanel.Describe(p))
                                                           If p IsNot Nothing AndAlso p IsNot _tempPreset Then AppState.Settings.LastPreset = p.Name
+                                                          UpdateExportSummary()
                                                       End Sub
             _presetsHandler = Sub(s, e) If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(Sub() LoadPresets()) Else If Not IsDisposed Then LoadPresets()
             AddHandler AppState.PresetsChanged, _presetsHandler
+            _encodersHandler = Sub(s, e) If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(Sub() UpdateExportSummary())
+            AddHandler AppState.EncodersChanged, _encodersHandler
             LoadPresets()
             inspector.ShowFor(_project, Nothing)
             UpdateUi()
@@ -339,10 +359,9 @@ Namespace UI
                 cbPreset.Items.Add(p)
             Next
             Dim name = If(current, AppState.Settings.LastPreset)
-            Dim idx = -1
-            For i = 0 To cbPreset.Items.Count - 1
-                If String.Equals(DirectCast(cbPreset.Items(i), Preset).Name, name, StringComparison.OrdinalIgnoreCase) Then idx = i
-            Next
+            Dim want = If(currentObj IsNot Nothing AndAlso currentObj Is _tempPreset, _tempPreset, AppState.ResolvePreset(name))
+            Dim idx = If(want Is Nothing, -1, cbPreset.Items.IndexOf(want))
+            If idx < 0 Then idx = cbPreset.Items.IndexOf(AppState.ResolvePreset(BuiltInPresets.HandBrakeDefaultName))
             cbPreset.SelectedIndex = If(idx >= 0, idx, If(cbPreset.Items.Count > 0, 0, -1))
             _loadingPresets = False
             Dim sel = TryCast(cbPreset.SelectedItem, Preset)
@@ -415,9 +434,30 @@ Namespace UI
             tip.SetToolTip(btnLink, If(canUnlink OrElse sel.Count < 2, Loc.L("ed.tl.unlink"), Loc.L("ed.tl.link")))
             btnLink.Invalidate()
             btnExport.Enabled = Not _busy AndAlso _project.Duration > 0
+            UpdateExportSummary()
             UpdateTime()
             RaiseEvent TitleChanged(Me, EventArgs.Empty)
         End Sub
+
+        ''' <summary>Γράφει τι θα βγει στην εξαγωγή με πραγματικές τιμές και δείχνει την επιλογή HDR όταν υπάρχει βίντεο HDR.</summary>
+        Private Sub UpdateExportSummary()
+            Dim preset = ExportPreset()
+            Dim hdr = _project.AllClips.FirstOrDefault(Function(c) c.Kind = TrackKind.Video AndAlso c.Info IsNot Nothing AndAlso c.Info.IsHdr)
+            chkHdrEd.Visible = hdr IsNot Nothing
+            If hdr IsNot Nothing Then chkHdrEd.Text = Loc.L("ed.hdr.found", hdr.Info.HdrLabel)
+            lblExportSum.Text = If(preset Is Nothing OrElse _project.Duration <= 0, "", "→ " & TimelineRenderer.ExportSummary(_project, preset, AppState.AvailableEncoders))
+        End Sub
+
+        ''' <summary>Το preset της εξαγωγής με την επιλογή HDR.</summary>
+        Private Function ExportPreset() As Preset
+            Dim baseP = TryCast(cbPreset.SelectedItem, Preset)
+            If baseP Is Nothing Then Return Nothing
+            Dim p = baseP.Clone()
+            p.Name = baseP.Name
+            p.BuiltIn = baseP.BuiltIn
+            p.KeepHdr = chkHdrEd.Checked
+            Return p
+        End Function
 
         Private Sub UpdateTime()
             Dim fps = If(_project.Fps > 0, _project.Fps, 30)
@@ -822,6 +862,56 @@ Namespace UI
                   End Function)
         End Sub
 
+        ''' <summary>Μενού στο κουμπί μιας κοπής: διάλεξε μετάβαση, διάρκεια ή αφαίρεσέ τη.</summary>
+        Private Sub ShowCutMenu(a As TimelineClip, b As TimelineClip, location As Point)
+            Dim trans = TimelineOps.Transitions(_project)
+            Dim existing = If(trans.ContainsKey(b), trans(b).Fx, Nothing)
+            Dim cutT = b.Start
+            Dim m As New ContextMenuStrip
+            Dim head As New ToolStripMenuItem(Loc.L(If(existing Is Nothing, "tl.cut.menu.add", "tl.cut.menu.edit"))) With {.Enabled = False}
+            m.Items.Add(head)
+            For Each d In Effects.All.Where(Function(x) x.IsTransition)
+                Dim id = d.Id
+                Dim it As New ToolStripMenuItem(Effects.DisplayName(id)) With {.Checked = existing IsNot Nothing AndAlso existing.Effect = id}
+                AddHandler it.Click, Sub()
+                                         If existing Is Nothing Then
+                                             AddEffectAt(id, cutT, Nothing)
+                                         Else
+                                             BeginEdit()
+                                             existing.Effect = id
+                                             EndEdit(True)
+                                         End If
+                                     End Sub
+                m.Items.Add(it)
+            Next
+            If existing IsNot Nothing Then
+                m.Items.Add(New ToolStripSeparator())
+                Dim durMenu As New ToolStripMenuItem(Loc.L("tl.cut.duration"))
+                For Each sec In {0.5, 1.0, 1.5, 2.0, 3.0}
+                    Dim d = sec
+                    Dim it As New ToolStripMenuItem(d.ToString("0.#", Globalization.CultureInfo.InvariantCulture) & " s") With {.Checked = Math.Abs(existing.Duration - d) < 0.01}
+                    AddHandler it.Click, Sub()
+                                             Dim dd = Math.Max(0.1, Math.Min(d, Math.Min(a.Duration, b.Duration)))
+                                             BeginEdit()
+                                             existing.SourceIn = 0
+                                             existing.SourceOut = dd
+                                             existing.Start = Math.Max(0, cutT - dd / 2)
+                                             EndEdit(True)
+                                         End Sub
+                    durMenu.DropDownItems.Add(it)
+                Next
+                m.Items.Add(durMenu)
+                m.Items.Add(Loc.L("tl.cut.remove"), Nothing, Sub()
+                                                                  BeginEdit()
+                                                                  _project.TrackOf(existing)?.Clips.Remove(existing)
+                                                                  timeline.Selection.Remove(existing)
+                                                                  EndEdit(True)
+                                                              End Sub)
+            End If
+            Theme.Apply(m)
+            m.Show(timeline, location)
+        End Sub
+
         ''' <summary>Crossfade (ως εφέ στο FX) στο σημείο κοπής κοντά στην κεφαλή.</summary>
         Private Sub DoCrossfade()
             Dim tol = Math.Max(0.5, 16 / timeline.PixelsPerSecond)
@@ -1174,7 +1264,7 @@ Namespace UI
         Private Async Sub ExportVideo(fast As Boolean)
             If _busy OrElse _project.Duration <= 0 Then Return
             Pause()
-            Dim preset = TryCast(cbPreset.SelectedItem, Preset)
+            Dim preset = ExportPreset()
             If preset Is Nothing Then Return
             Dim p = PrepareForRender()
             If p Is Nothing Then Return
@@ -1441,6 +1531,7 @@ Namespace UI
         Protected Overrides Sub Dispose(disposing As Boolean)
             If disposing Then
                 RemoveHandler AppState.PresetsChanged, _presetsHandler
+                RemoveHandler AppState.EncodersChanged, _encodersHandler
                 tmr.Stop()
                 monitor.StopLive()
                 _cache.Dispose()

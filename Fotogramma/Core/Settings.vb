@@ -41,6 +41,8 @@ Namespace Core
         Public Property OutputDir As String = ""
         ''' <summary>"" = δίπλα στο αρχικό αρχείο.</summary>
         Public Property ParallelJobs As Integer = 1
+        ''' <summary>Μαζική μετατροπή: κράτα HDR/Dolby Vision όταν το βίντεο το έχει.</summary>
+        Public Property KeepHdr As Boolean = True
         Public Property LastPreset As String = BuiltInPresets.HandBrakeDefaultName
         Public Property OutputSuffix As String = "_fotogramma"
         Public Property CheckUpdatesOnStart As Boolean = True
@@ -130,6 +132,51 @@ Namespace Core
             File.Move(tmp, FilePath, True)
         End Sub
 
+        ''' <summary>Αρχείο εξαγωγής presets του Fotogramma (για αντίγραφο ή για άλλον υπολογιστή).</summary>
+        Public Shared Function ExportJson(list As IEnumerable(Of Preset)) As String
+            Dim copies = list.Select(Function(p)
+                                         Dim c = p.Clone()
+                                         c.Name = p.Name
+                                         c.BuiltIn = False
+                                         Return c
+                                     End Function).ToList()
+            Dim root As New Dictionary(Of String, Object) From {{"format", "fotogramma-presets"}, {"version", 1}, {"presets", copies}}
+            Return JsonSerializer.Serialize(root, Options)
+        End Function
+
+        ''' <summary>Διαβάζει presets του Fotogramma: αρχείο εξαγωγής, λίστα ή ένα preset.</summary>
+        Public Shared Function ImportJson(json As String) As List(Of Preset)
+            Dim result As New List(Of Preset)
+            Using doc = JsonDocument.Parse(json, New JsonDocumentOptions With {.AllowTrailingCommas = True, .CommentHandling = JsonCommentHandling.Skip})
+                Dim root = doc.RootElement
+                Dim items As New List(Of JsonElement)
+                If root.ValueKind = JsonValueKind.Array Then
+                    items.AddRange(root.EnumerateArray())
+                ElseIf root.ValueKind = JsonValueKind.Object Then
+                    Dim pr As JsonElement
+                    If root.TryGetProperty("presets", pr) AndAlso pr.ValueKind = JsonValueKind.Array Then
+                        items.AddRange(pr.EnumerateArray())
+                    Else
+                        items.Add(root)
+                    End If
+                End If
+                For Each it In items
+                    If it.ValueKind <> JsonValueKind.Object Then Continue For
+                    Dim one = JsonSerializer.Deserialize(Of Preset)(it.GetRawText(), Options)
+                    If one IsNot Nothing Then result.Add(one)
+                Next
+            End Using
+            For Each p In result
+                p.BuiltIn = False
+            Next
+            Return result.Where(Function(p) Not String.IsNullOrWhiteSpace(p.Name)).ToList()
+        End Function
+
+        ''' <summary>Αρχείο presets του HandBrake (έχει «PresetList»).</summary>
+        Public Shared Function IsHandBrakeJson(json As String) As Boolean
+            Return json.Contains("""PresetList""")
+        End Function
+
         Public Shared Function ToJson(p As Preset) As String
             Return JsonSerializer.Serialize(p, Options)
         End Function
@@ -169,6 +216,13 @@ Namespace Core
         ''' <summary>Αρχείο που δέχεται ο Editor: βίντεο, ήχος ή εικόνα.</summary>
         Public Function IsEditorFile(path As String) As Boolean
             Return IsMediaFile(path) OrElse IsImageFile(path)
+        End Function
+
+        ''' <summary>Όνομα αρχείου χωρίς χαρακτήρες που δεν επιτρέπονται στα Windows.</summary>
+        Public Function SafeFileName(name As String) As String
+            Dim bad = IO.Path.GetInvalidFileNameChars()
+            Dim s = New String(If(name, "").Select(Function(ch) If(bad.Contains(ch) OrElse ch = "&"c OrElse ch = "#"c OrElse ch = "'"c, "_"c, ch)).ToArray()).Trim()
+            Return If(s = "", "presets", s)
         End Function
 
         Public Function IsMediaFile(path As String) As Boolean

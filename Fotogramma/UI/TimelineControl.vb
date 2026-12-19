@@ -36,6 +36,10 @@ Namespace UI
         Public Event FilesDropped As EventHandler(Of (Paths As String(), Time As Double, Track As Track))
         ''' <summary>Ένα εφέ από τη λίστα FX έπεσε στη γραμμή χρόνου.</summary>
         Public Event EffectDropped As EventHandler(Of (Id As String, Time As Double, Track As Track))
+        ''' <summary>Κλικ στο κουμπί μιας κοπής (για να μπει/αλλάξει μετάβαση).</summary>
+        Public Event CutClicked As EventHandler(Of (A As TimelineClip, B As TimelineClip, Location As Point))
+        Private _hoverCut As (A As TimelineClip, B As TimelineClip, Center As Point, Row As Rectangle)?
+        Private ReadOnly cutTip As New ToolTip With {.InitialDelay = 300}
         ''' <summary>Μορφή δεδομένων για το σύρσιμο εφέ από τη λίστα FX.</summary>
         Public Const FxFormat As String = "FotogrammaFx"
         Private _transitions As Dictionary(Of TimelineClip, TimelineOps.TransitionInfo)
@@ -258,6 +262,84 @@ Namespace UI
             Return Nothing
         End Function
 
+        ' ---------------- Σημεία κοπής και μεταβάσεις ----------------
+
+        ''' <summary>Τα σημεία κοπής στα κανάλια βίντεο (ένα κλιπ τελειώνει και το επόμενο αρχίζει).</summary>
+        Private Function Cuts() As List(Of (A As TimelineClip, B As TimelineClip, Center As Point, Row As Rectangle))
+            Dim list As New List(Of (A As TimelineClip, B As TimelineClip, Center As Point, Row As Rectangle))
+            If _project Is Nothing Then Return list
+            For Each r In Rows()
+                If r.Track.Kind <> TrackKind.Video Then Continue For
+                For Each b In r.Track.Clips
+                    Dim a = r.Track.Clips.FirstOrDefault(Function(o) o IsNot b AndAlso Math.Abs(o.End - b.Start) < 0.02)
+                    If a Is Nothing Then Continue For
+                    Dim x = TimeToX(b.Start)
+                    If x < HeaderW OrElse x > HeaderW + TracksWidth Then Continue For
+                    list.Add((a, b, New Point(x, r.Rect.Top + r.Rect.Height \ 2 + 4), r.Rect))
+                Next
+            Next
+            Return list
+        End Function
+
+        Private Function CutAt(p As Point) As (A As TimelineClip, B As TimelineClip, Center As Point, Row As Rectangle)?
+            For Each c In Cuts()
+                If Math.Abs(p.X - c.Center.X) <= 11 AndAlso Math.Abs(p.Y - c.Center.Y) <= 11 Then Return c
+            Next
+            Return Nothing
+        End Function
+
+        ''' <summary>Η μετάβαση (κλιπ FX) που ζωγραφίζεται πάνω στο κανάλι βίντεο, στο σημείο p.</summary>
+        Private Function TransitionAt(p As Point) As TimelineClip
+            If _transitions Is Nothing Then Return Nothing
+            For Each r In Rows()
+                If r.Track.Kind <> TrackKind.Video OrElse p.Y < r.Rect.Top OrElse p.Y >= r.Rect.Bottom Then Continue For
+                For Each ti In _transitions.Values.Where(Function(x) r.Track.Clips.Contains(x.B))
+                    Dim rr = TransitionRect(ti.Fx, r.Rect)
+                    If rr.Contains(p) Then Return ti.Fx
+                Next
+            Next
+            Return Nothing
+        End Function
+
+        Private Function TransitionRect(fx As TimelineClip, row As Rectangle) As Rectangle
+            Dim x1 = TimeToX(fx.Start), x2 = TimeToX(fx.End)
+            Return New Rectangle(x1, row.Top + 18, Math.Max(8, x2 - x1), row.Height - 22)
+        End Function
+
+        ''' <summary>Μεταβάσεις πάνω στα κλιπ βίντεο (ώστε να φαίνεται πού εφαρμόζονται) και το κουμπί «+» στις κοπές.</summary>
+        Private Sub DrawCutsAndTransitions(g As Graphics, rows As List(Of (Track As Track, Rect As Rectangle)))
+            If _transitions IsNot Nothing Then
+                For Each r In rows
+                    If r.Track.Kind <> TrackKind.Video Then Continue For
+                    For Each ti In _transitions.Values.Where(Function(x) r.Track.Clips.Contains(x.B))
+                        Dim rr = TransitionRect(ti.Fx, r.Rect)
+                        Dim sel = Selection.Contains(ti.Fx)
+                        Using b As New SolidBrush(Color.FromArgb(150, 170, 110, 40)), pen As New Pen(If(sel, Color.White, Color.FromArgb(230, 255, 200, 120)), If(sel, 2.0F, 1.2F))
+                            g.FillRectangle(b, rr)
+                            g.DrawLine(pen, rr.Left, rr.Top, rr.Right, rr.Bottom)
+                            g.DrawLine(pen, rr.Left, rr.Bottom, rr.Right, rr.Top)
+                            g.DrawRectangle(pen, rr.X, rr.Y, rr.Width - 1, rr.Height - 1)
+                        End Using
+                        If rr.Width > 70 Then
+                            Using f As New Font("Segoe UI", 7.5F, FontStyle.Bold)
+                                TextRenderer.DrawText(g, Effects.DisplayName(ti.Fx.Effect), f, New Rectangle(rr.X + 2, rr.Bottom - 15, rr.Width - 4, 14), Color.White,
+                                                      TextFormatFlags.HorizontalCenter Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
+                            End Using
+                        End If
+                    Next
+                Next
+            End If
+            If _hoverCut.HasValue AndAlso _mode = DragMode.None Then
+                Dim c = _hoverCut.Value.Center
+                Dim has = _transitions IsNot Nothing AndAlso _transitions.ContainsKey(_hoverCut.Value.B)
+                Using b As New SolidBrush(Theme.Accent), pen As New Pen(Color.White, 1.5F)
+                    g.FillEllipse(b, c.X - 10, c.Y - 10, 20, 20)
+                    g.DrawEllipse(pen, c.X - 10, c.Y - 10, 20, 20)
+                End Using
+                Icons.Draw(g, If(has, Icons.Edit, Icons.Crossfade), New RectangleF(c.X - 10, c.Y - 10, 20, 20), Color.White, 9)
+            End If
+        End Sub
+
         ' ---------------- Ζωγραφική ----------------
 
         Private Shared Function KindColor(k As TrackKind) As Color
@@ -305,6 +387,7 @@ Namespace UI
                     DrawClip(g, c, cr, r.Track)
                 Next
             Next
+            DrawCutsAndTransitions(g, rows)
             If _snapLine >= 0 Then
                 Using p As New Pen(Theme.Accent2, 1) With {.DashStyle = DashStyle.Dash}
                     Dim x = TimeToX(_snapLine)
@@ -592,6 +675,22 @@ Namespace UI
                 Next
                 Return
             End If
+            ' Κουμπί μετάβασης σε σημείο κοπής
+            Dim cut = CutAt(e.Location)
+            If cut.HasValue Then
+                RaiseEvent CutClicked(Me, (cut.Value.A, cut.Value.B, e.Location))
+                Return
+            End If
+            ' Κλικ σε μετάβαση πάνω στο βίντεο: επιλογή της (για ρυθμίσεις ή διαγραφή)
+            Dim trans = TransitionAt(e.Location)
+            If trans IsNot Nothing Then
+                Selection.Clear()
+                Selection.Add(trans)
+                RaiseEvent SelectionChanged(Me, EventArgs.Empty)
+                Invalidate()
+                If e.Button = MouseButtons.Right Then RaiseEvent ClipMenuRequested(Me, e.Location)
+                Return
+            End If
             Dim cr As Rectangle
             Dim c = HitClip(e.Location, cr)
             If c Is Nothing Then
@@ -750,6 +849,30 @@ Namespace UI
         End Sub
 
         Private Sub UpdateHover(p As Point)
+            Dim cut = If(p.X >= HeaderW AndAlso p.Y >= RulerH, CutAt(p), Nothing)
+            ' Το κουμπί εμφανίζεται όταν το ποντίκι είναι κοντά στην κοπή
+            Dim near As (A As TimelineClip, B As TimelineClip, Center As Point, Row As Rectangle)? = Nothing
+            If p.X >= HeaderW AndAlso p.Y >= RulerH Then
+                For Each c0 In Cuts()
+                    If Math.Abs(p.X - c0.Center.X) <= 28 AndAlso p.Y >= c0.Row.Top AndAlso p.Y < c0.Row.Bottom Then near = c0 : Exit For
+                Next
+            End If
+            If Not Nullable.Equals(near, _hoverCut) Then
+                _hoverCut = near
+                Invalidate()
+            End If
+            If cut.HasValue Then
+                Cursor = Cursors.Hand
+                Dim has = _transitions IsNot Nothing AndAlso _transitions.ContainsKey(cut.Value.B)
+                Dim want = Loc.L(If(has, "tl.cut.edit", "tl.cut.add"))
+                If cutTip.GetToolTip(Me) <> want Then cutTip.SetToolTip(Me, want)
+                Return
+            End If
+            If cutTip.GetToolTip(Me) <> "" Then cutTip.SetToolTip(Me, "")
+            If TransitionAt(p) IsNot Nothing Then
+                Cursor = Cursors.Hand
+                Return
+            End If
             Dim cr As Rectangle
             Dim c = If(p.X >= HeaderW AndAlso p.Y >= RulerH, HitClip(p, cr), Nothing)
             If c IsNot _hoverClip Then
@@ -773,6 +896,7 @@ Namespace UI
         Protected Overrides Sub OnMouseLeave(e As EventArgs)
             MyBase.OnMouseLeave(e)
             If _hoverClip IsNot Nothing Then _hoverClip = Nothing : Invalidate()
+            If _hoverCut.HasValue Then _hoverCut = Nothing : Invalidate()
         End Sub
 
         Protected Overrides Sub OnMouseWheel(e As MouseEventArgs)

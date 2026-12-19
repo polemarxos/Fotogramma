@@ -40,7 +40,9 @@ Namespace UI
         Private ReadOnly chkQuality As New CheckBox With {.AutoSize = True, .Margin = New Padding(3, 7, 0, 3)}
         Private ReadOnly numQuality As NumericUpDown = Num(0, 51, 22, 0, 60)
         Private ReadOnly cbFps As ComboBox = Combo(130)
-        Private ReadOnly cbHw As ComboBox = Combo(190)
+        Private ReadOnly cbHw As ComboBox = Combo(260)
+        Private ReadOnly chkHdr As New CheckBox With {.AutoSize = True, .Margin = New Padding(3, 7, 6, 3)}
+        Private ReadOnly lblHdr As Label = Lbl("", True)
         Private ReadOnly numParallel As NumericUpDown = Num(1, 4, 1, 0, 50)
         Private ReadOnly txtOut As New TextBox With {.Width = 320, .Margin = New Padding(3, 5, 3, 3)}
         Private ReadOnly lblPresetInfo As Label = Lbl("", True)
@@ -106,15 +108,30 @@ Namespace UI
             Dim top = Flow(btnAddFiles, btnAddFolder, btnRemove, btnClear, Lbl(Loc.L("batch.drophint"), True))
 
             ' --- ρυθμίσεις ---
-            cbRes.Items.AddRange({New Item(Of Integer)(Loc.L("batch.frompreset"), -1), New Item(Of Integer)("2160p (4K)", 2160),
-                                  New Item(Of Integer)("1440p", 1440), New Item(Of Integer)("1080p", 1080), New Item(Of Integer)("720p", 720),
-                                  New Item(Of Integer)("480p", 480), New Item(Of Integer)(Loc.L("pe.res.same"), 0)})
+            ' Η πρώτη επιλογή γράφει την πραγματική τιμή (π.χ. «Πρωτότυπη 1920×1080»), όχι «από το preset».
+            cbRes.Items.AddRange({New Item(Of Integer)(Loc.L("batch.res.original0"), 0), New Item(Of Integer)("3840×2160 (4K)", 2160),
+                                  New Item(Of Integer)("2560×1440", 1440), New Item(Of Integer)("1920×1080", 1080), New Item(Of Integer)("1280×720", 720),
+                                  New Item(Of Integer)("854×480", 480)})
             cbRes.SelectedIndex = 0
-            cbFps.Items.AddRange({New Item(Of Double)(Loc.L("batch.frompreset"), -1), New Item(Of Double)(Loc.L("pe.fps.same"), 0),
+            cbFps.Items.AddRange({New Item(Of Double)(Loc.L("batch.fps.original0"), 0),
                                   New Item(Of Double)("24", 24), New Item(Of Double)("25", 25), New Item(Of Double)("30", 30),
                                   New Item(Of Double)("50", 50), New Item(Of Double)("60", 60)})
             cbFps.SelectedIndex = 0
-            cbHw.Items.Add(New Item(Of Integer)(Loc.L("batch.frompreset"), -1))
+            cbHw.Items.Add(New Item(Of Integer)(Loc.L("batch.hw.auto0"), -1))
+            chkHdr.Text = Loc.L("batch.hdr")
+            chkHdr.Checked = AppState.Settings.KeepHdr
+            tip.SetToolTip(chkHdr, Loc.L("batch.hdr.tip"))
+            AddHandler chkHdr.CheckedChanged, Sub()
+                                                  AppState.Settings.KeepHdr = chkHdr.Checked
+                                                  AppState.Settings.Save()
+                                                  UpdateSourceLabels()
+                                                  UpdatePresetInfo()
+                                              End Sub
+            For Each cb In {cbRes, cbFps, cbHw}
+                AddHandler cb.SelectedIndexChanged, Sub() UpdatePresetInfo()
+            Next
+            AddHandler chkQuality.CheckedChanged, Sub() UpdatePresetInfo()
+            AddHandler numQuality.ValueChanged, Sub() UpdatePresetInfo()
             For Each h In [Enum].GetValues(Of HardwareKind)()
                 cbHw.Items.Add(New Item(Of Integer)(HardwareText(h), CInt(h)))
             Next
@@ -141,10 +158,12 @@ Namespace UI
                 Btn(Loc.L("batch.preset.edit"), AddressOf EditPresetClick),
                 Btn(Loc.L("batch.preset.new"), AddressOf NewPresetClick),
                 Btn(Loc.L("batch.preset.delete"), AddressOf DeletePresetClick),
-                Btn(Loc.L("batch.preset.import"), Sub() ImportHandBrake(FindForm()))))
+                Btn(Loc.L("batch.preset.import"), Sub() ImportPresets(FindForm())),
+                Btn(Loc.L("batch.preset.export"), Sub(s, e) ShowExportMenu(DirectCast(s, Control)))))
             AddRow(grid, "", lblPresetInfo)
             AddRow(grid, Loc.L("batch.overrides"), Flow(Lbl(Loc.L("pe.res")), cbRes, Lbl(Loc.L("pe.fps")), cbFps, chkQuality, numQuality,
                                                          Lbl(Loc.L("batch.encoder")), cbHw))
+            AddRow(grid, "HDR", Flow(chkHdr, lblHdr))
             AddRow(grid, Loc.L("batch.output"), Flow(txtOut, Btn("…", AddressOf BrowseOut), Lbl(Loc.L("batch.parallel")), numParallel,
                                                       Btn(Loc.L("batch.saveaspreset"), AddressOf SaveAsPresetClick)))
             Dim settingsBox = Group(Loc.L("batch.settings"), grid)
@@ -246,7 +265,8 @@ Namespace UI
             For Each p In AppState.Presets
                 cbPreset.Items.Add(p)
             Next
-            Dim idx = AppState.Presets.FindIndex(Function(p) String.Equals(p.Name, current, StringComparison.OrdinalIgnoreCase))
+            Dim want = AppState.ResolvePreset(current)
+            Dim idx = If(want Is Nothing, -1, AppState.Presets.IndexOf(want))
             cbPreset.SelectedIndex = If(idx >= 0, idx, If(cbPreset.Items.Count > 0, 0, -1))
             _loadingPresets = False
             UpdatePresetInfo()
@@ -295,6 +315,7 @@ Namespace UI
 
         Private Sub UpdatePresetInfo()
             lblPresetInfo.Text = Describe(EffectivePreset())
+            UpdateSourceLabels()
         End Sub
 
         Private Sub EditPresetClick(sender As Object, e As EventArgs)
@@ -359,11 +380,10 @@ Namespace UI
         End Sub
 
         ''' <summary>Εισαγωγή presets από HandBrake (.json).</summary>
-        Public Shared Sub ImportHandBrake(owner As IWin32Window)
-            Using dlg As New OpenFileDialog With {.Filter = Loc.L("filter.hbjson"), .Title = Loc.L("batch.preset.import")}
-                If dlg.ShowDialog(owner) <> DialogResult.OK Then Return
+        Public Shared Sub ImportHandBrakeText(owner As IWin32Window, json As String)
+            If True Then
                 Try
-                    Dim results = HandBrakeImporter.Import(File.ReadAllText(dlg.FileName))
+                    Dim results = HandBrakeImporter.Import(json)
                     If results.Count = 0 Then
                         AppState.ShowError(owner, Loc.L("hb.none"))
                         Return
@@ -388,6 +408,111 @@ Namespace UI
                 Catch ex As Exception
                     AppState.ShowError(owner, Loc.L("hb.error") & Environment.NewLine & ex.Message)
                 End Try
+            End If
+        End Sub
+
+        ' ---------------- Ανάλυση / fps / encoder / HDR με πραγματικές τιμές ----------------
+
+        ''' <summary>Τα αρχεία της λίστας που έχουν βίντεο (και έχουν διαβαστεί).</summary>
+        Private Function VideoInfos() As List(Of MediaInfo)
+            Return _jobs.Where(Function(j) j.Info IsNot Nothing AndAlso j.Info.HasVideo).Select(Function(j) j.Info).ToList()
+        End Function
+
+        ''' <summary>Γράφει στις επιλογές τις πραγματικές τιμές (ανάλυση και fps των αρχείων, encoder, HDR που εντοπίστηκε).</summary>
+        Private Sub UpdateSourceLabels()
+            Dim infos = VideoInfos()
+            Dim sizes = infos.Select(Function(i) i.DisplayWidth.ToString() & "×" & i.DisplayHeight.ToString()).Distinct().ToList()
+            Dim resText = If(sizes.Count = 0, Loc.L("batch.res.original0"), If(sizes.Count = 1, Loc.L("batch.res.original", sizes(0)), Loc.L("batch.res.original.many")))
+            Dim fpsList = infos.Where(Function(i) i.Fps > 0).Select(Function(i) i.Fps.ToString("0.##", Globalization.CultureInfo.InvariantCulture)).Distinct().ToList()
+            Dim fpsText = If(fpsList.Count = 0, Loc.L("batch.fps.original0"), If(fpsList.Count = 1, Loc.L("batch.fps.original", fpsList(0)), Loc.L("batch.fps.original.many")))
+            SetFirstItem(cbRes, New Item(Of Integer)(resText, 0))
+            SetFirstItem(cbFps, New Item(Of Double)(fpsText, 0))
+            ' Encoder: τι θα χρησιμοποιηθεί αυτόματα
+            Dim baseP = TryCast(cbPreset.SelectedItem, Preset)
+            Dim hwText = Loc.L("batch.hw.auto0")
+            If baseP IsNot Nothing AndAlso baseP.VideoCodec <> VideoCodecKind.None AndAlso baseP.VideoCodec <> VideoCodecKind.Copy Then
+                Dim fb As Boolean
+                Dim hw = Encoders.ResolveHardware(baseP.VideoCodec, baseP.Hardware, AppState.AvailableEncoders, fb)
+                hwText = Loc.L("batch.hw.auto", HardwareText(hw) & " · " & Encoders.EncoderName(baseP.VideoCodec, hw))
+            End If
+            SetFirstItem(cbHw, New Item(Of Integer)(hwText, -1))
+            ' HDR
+            Dim hdr = infos.Where(Function(i) i.IsHdr).ToList()
+            If hdr.Count = 0 Then
+                lblHdr.Text = If(infos.Count = 0, Loc.L("batch.hdr.none0"), Loc.L("batch.hdr.none"))
+                lblHdr.ForeColor = Theme.Muted
+            Else
+                Dim kinds = String.Join(", ", hdr.Select(Function(i) i.HdrLabel).Distinct())
+                lblHdr.Text = Loc.L("batch.hdr.found", hdr.Count, kinds) & If(chkHdr.Checked AndAlso hdr.Any(Function(i) i.DolbyVisionProfile > 0), " · " & Loc.L("batch.hdr.dvcpu"), "")
+                lblHdr.ForeColor = If(chkHdr.Checked, Theme.Success, Theme.Danger)
+            End If
+        End Sub
+
+        Private Shared Sub SetFirstItem(cb As ComboBox, item As Object)
+            If cb.Items.Count = 0 Then Return
+            If cb.Items(0).ToString() = item.ToString() Then Return
+            Dim sel = cb.SelectedIndex
+            cb.Items(0) = item
+            cb.SelectedIndex = sel
+        End Sub
+
+        ''' <summary>Εισαγωγή presets: του Fotogramma (εξαγωγή από άλλον υπολογιστή) ή του HandBrake.</summary>
+        Public Shared Sub ImportPresets(owner As IWin32Window)
+            Using dlg As New OpenFileDialog With {.Filter = Loc.L("filter.presets"), .Title = Loc.L("menu.presets.import")}
+                If dlg.ShowDialog(owner) <> DialogResult.OK Then Return
+                Try
+                    Dim json = File.ReadAllText(dlg.FileName)
+                    If PresetStore.IsHandBrakeJson(json) Then
+                        ImportHandBrakeText(owner, json)
+                        Return
+                    End If
+                    Dim list = PresetStore.ImportJson(json)
+                    If list.Count = 0 Then
+                        AppState.ShowError(owner, Loc.L("presets.none"))
+                        Return
+                    End If
+                    Dim report As New System.Text.StringBuilder()
+                    For Each p In list
+                        Dim name = p.Name
+                        Dim n = 2
+                        While AppState.Presets.Any(Function(x) String.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))
+                            name = p.Name & " (" & n.ToString() & ")" : n += 1
+                        End While
+                        p.Name = name
+                        Dim errs = p.Validate()
+                        If errs.Count > 0 Then
+                            report.AppendLine("✗ " & name & ": " & String.Join(", ", errs.Select(Function(k) Loc.L(k))))
+                            Continue For
+                        End If
+                        AppState.Presets.Add(p)
+                        AppState.Settings.LastPreset = name
+                        report.AppendLine("✓ " & name)
+                    Next
+                    AppState.SaveUserPresets()
+                    AppState.ReloadPresets()
+                    AppState.ShowInfo(owner, Loc.L("presets.imported") & Environment.NewLine & Environment.NewLine & report.ToString())
+                Catch ex As Exception
+                    AppState.ShowError(owner, Loc.L("presets.importerror") & Environment.NewLine & ex.Message)
+                End Try
+            End Using
+        End Sub
+
+        ''' <summary>Εξαγωγή presets σε αρχείο: ένα (αν δοθεί) ή όλα τα δικά σου.</summary>
+        Public Shared Sub ExportPresets(owner As IWin32Window, only As Preset)
+            Dim list = If(only IsNot Nothing, New List(Of Preset) From {only}, AppState.Presets.Where(Function(p) Not p.BuiltIn).ToList())
+            If list.Count = 0 Then
+                AppState.ShowInfo(owner, Loc.L("presets.nocustom"))
+                Return
+            End If
+            Dim fileName = If(only IsNot Nothing, OutputNaming.SafeFileName(only.Name), Loc.L("presets.filename")) & ".fgpresets.json"
+            Using dlg As New SaveFileDialog With {.Filter = Loc.L("filter.presets"), .FileName = fileName, .Title = Loc.L("menu.presets.export")}
+                If dlg.ShowDialog(owner) <> DialogResult.OK Then Return
+                Try
+                    File.WriteAllText(dlg.FileName, PresetStore.ExportJson(list))
+                    AppState.ShowInfo(owner, Loc.L("presets.exported", list.Count, dlg.FileName))
+                Catch ex As Exception
+                    AppState.ShowError(owner, ex.Message)
+                End Try
             End Using
         End Sub
 
@@ -398,14 +523,16 @@ Namespace UI
             Dim p = baseP.Clone()
             p.BuiltIn = baseP.BuiltIn
             p.Name = baseP.Name
-            Dim res = SelectedValue(cbRes, -1)
+            Dim res = SelectedValue(cbRes, 0)
             If res = 0 Then
+                ' Πρωτότυπη ανάλυση
                 p.MaxHeight = 0 : p.MaxWidth = 0
             ElseIf res > 0 Then
                 p.MaxHeight = res : p.MaxWidth = CInt(Math.Round(res * 16 / 9.0 / 2) * 2)
             End If
-            Dim fps = SelectedValue(cbFps, -1.0)
-            If fps >= 0 Then p.Fps = fps
+            p.Fps = SelectedValue(cbFps, 0.0)
+            p.KeepHdr = chkHdr.Checked
+            p.KeepDolbyVision = chkHdr.Checked
             If chkQuality.Checked Then
                 p.Quality = CInt(numQuality.Value)
                 p.TargetSizeMB = 0 : p.VideoBitrateKbps = 0
@@ -621,7 +748,19 @@ Namespace UI
             UpdateTotals()
         End Sub
 
+        Private Sub ShowExportMenu(anchor As Control)
+            Dim cur = TryCast(cbPreset.SelectedItem, Preset)
+            Dim m As New ContextMenuStrip
+            If cur IsNot Nothing Then m.Items.Add(Loc.L("presets.export.this", cur.Name), Nothing, Sub() ExportPresets(FindForm(), cur))
+            Dim mine = AppState.Presets.Where(Function(p) Not p.BuiltIn).Count()
+            Dim all = m.Items.Add(Loc.L("presets.export.mine", mine), Nothing, Sub() ExportPresets(FindForm(), Nothing))
+            all.Enabled = mine > 0
+            Theme.Apply(m)
+            m.Show(anchor, New Point(0, anchor.Height))
+        End Sub
+
         Private Sub UpdateTotals()
+            UpdateSourceLabels()
             Dim total = _jobs.Count
             Dim done = _jobs.Where(Function(j) j.Status = JobStatus.Done).Count()
             Dim failed = _jobs.Where(Function(j) j.Status = JobStatus.Failed).Count()

@@ -108,7 +108,14 @@ Public Class HandBrakeTests
     Public Sub BuiltInDefaultMatchesImport()
         Dim imported = HandBrakeImporter.Import(UserPresetJson())(0).Preset
         Dim builtIn = BuiltInPresets.QualityWithLowSize()
-        For Each prop In GetType(Preset).GetProperties().Where(Function(x) x.CanWrite AndAlso x.Name <> "BuiltIn" AndAlso x.Name <> "Description")
+        Assert.Equal("Best Quality with low size", builtIn.Name)
+        Assert.Equal("Καλύτερη ποιότητα με μικρό μέγεθος", BuiltInPresets.QualityWithLowSize(True).Name)
+        ' Όλα τα ονόματα σε οποιαδήποτε γλώσσα (και τα παλιά) αναγνωρίζονται
+        Assert.Equal("Καλύτερη ποιότητα με μικρό μέγεθος", BuiltInPresets.CanonicalName("Quality with low size", True))
+        Assert.Equal("Best Quality with low size (Dolby Vision)", BuiltInPresets.CanonicalName("Quality with low size (Dolby Vision)", False))
+        Assert.Equal("Audio only MP3", BuiltInPresets.CanonicalName("Μόνο ήχος MP3", False))
+        Assert.Null(BuiltInPresets.CanonicalName("Δικό μου", True))
+        For Each prop In GetType(Preset).GetProperties().Where(Function(x) x.CanWrite AndAlso x.Name <> "BuiltIn" AndAlso x.Name <> "Description" AndAlso x.Name <> "Name")
             Assert.True(Equals(prop.GetValue(imported), prop.GetValue(builtIn)), prop.Name)
         Next
     End Sub

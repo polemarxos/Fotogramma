@@ -62,6 +62,7 @@ Namespace UI
         Private _liveMedia As Vlc.Media
         Private _live As Boolean
         Private _liveFrom As Double
+        Private _lastLive As Double
 
         ' ---------- επεξεργασία με το ποντίκι ----------
         Private Enum DragKind
@@ -170,7 +171,10 @@ Namespace UI
 
         Private Function RenderSize(live As Boolean) As Integer
             Dim w = Math.Max(Width, CInt(Height * 16 / 9.0))
-            Return Math.Max(320, Math.Min(If(live, 960, 1600), w))
+            If Not live Then Return Math.Max(320, Math.Min(1600, w))
+            ' Ζωντανά: μικρότερη εικόνα ώστε να προλαβαίνει· με HDR (tone mapping στον επεξεργαστή) ακόμη μικρότερη.
+            Dim hdr = Project IsNot Nothing AndAlso Project.AllClips.Any(Function(c) c.Info IsNot Nothing AndAlso c.Info.IsHdr)
+            Return Math.Max(320, Math.Min(If(hdr, 640, 854), w))
         End Function
 
         ''' <summary>Νέο καρέ (με μικρή καθυστέρηση, ώστε το σύρσιμο της κεφαλής να μη φορτώνει τον υπολογιστή).</summary>
@@ -303,8 +307,9 @@ Namespace UI
                 proc.BeginErrorReadLine()
                 _liveProc = proc
                 _liveInput = New Vlc.StreamMediaInput(proc.StandardOutput.BaseStream)
-                _liveMedia = New Vlc.Media(_libVlc, _liveInput, ":demux=ts", ":network-caching=150", ":file-caching=150")
-                _liveFrom = Math.Max(0, Math.Min(t, Project.Duration - 0.05))
+                _liveMedia = New Vlc.Media(_libVlc, _liveInput, ":demux=ts", ":network-caching=700", ":file-caching=700", ":live-caching=700")
+                _liveFrom = Math.Max(0, Math.Min(t, Project.Duration - 0.25))
+                _lastLive = _liveFrom
                 _live = True
                 _player.Mute = False
                 _player.Volume = 100
@@ -353,9 +358,10 @@ Namespace UI
             End If
             If _player.IsPlaying Then
                 RaiseEvent StatusChanged(Me, "● " & Loc.L("ed.pg.live"))
-                Return _liveFrom + Math.Max(0, _player.Time) / 1000.0
+                ' Η θέση δεν γυρίζει ποτέ πίσω (το VLC μπορεί να αναφέρει λίγο μικρότερο χρόνο μετά από buffering).
+                _lastLive = Math.Max(_lastLive, _liveFrom + Math.Max(0, _player.Time) / 1000.0)
             End If
-            Return _liveFrom
+            Return _lastLive
         End Function
 
         ' ================= Αντιστοίχιση καμβά / οθόνης =================

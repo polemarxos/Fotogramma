@@ -349,10 +349,28 @@ Public Class HdrTests
         Assert.True(h2.Cpu)
         Assert.Contains("-dolbyvision", h2.Args)
         Assert.Contains("note.dv.kept", r2.Notes)
-        ' Σε H.264 το HDR χάνεται: σημείωση
+        ' H.264 με «Κράτα HDR»: γίνεται H.265 10-bit
         Dim r3 As New BuildResult
-        ConvertArgs.Hdr(m, BuiltInPresets.All(True)(1), HardwareKind.Cpu, r3)
-        Assert.Contains("note.hdr.sdr", r3.Notes)
+        Dim adapted = ConvertArgs.AdaptForHdr(m, BuiltInPresets.All(True)(1), r3)
+        Assert.Equal(VideoCodecKind.H265, adapted.VideoCodec)
+        Assert.True(adapted.TenBit)
+        Assert.Contains("note.hdr.h265", r3.Notes)
+        ' Dolby Vision κρατιέται: χωρίς αλλαγή μεγέθους/περικοπής
+        Dim dvp = BuiltInPresets.QualityWithLowSizeDv(True)
+        Assert.Equal("Καλύτερη ποιότητα με μικρό μέγεθος (Dolby Vision)", dvp.Name)
+        Dim r4 As New BuildResult
+        Dim dvArgs = String.Join(" ", ConvertArgs.Build(m, dvp, "o.mp4", {"hevc_nvenc"}).Args)
+        Assert.Contains("-c:v libx265", dvArgs)
+        Assert.Contains("-dolbyvision 1", dvArgs)
+        Assert.DoesNotContain("scale=", dvArgs)
+        Assert.DoesNotContain("crop", dvArgs)
+        ' Χωρίς «Κράτα HDR»: SDR με tone mapping
+        Dim sdr = BuiltInPresets.QualityWithLowSize()
+        sdr.KeepHdr = False
+        Dim sdrB = ConvertArgs.Build(m, sdr, "o.mp4", {"hevc_nvenc"})
+        Assert.Contains("note.hdr.tosdr", sdrB.Notes)
+        Assert.Contains("tonemap", String.Join(" ", sdrB.Args))
+        Assert.DoesNotContain("-color_trc", String.Join(" ", sdrB.Args))
         Dim full = ConvertArgs.Build(m, BuiltInPresets.QualityWithLowSize(), "o.mp4", {"hevc_nvenc"})
         Dim s = String.Join(" ", full.Args)
         Assert.Contains("-c:v hevc_nvenc", s)
@@ -372,12 +390,21 @@ Public Class HdrTests
         Assert.Equal("arib-std-b67", o.ColorTransfer)
         Assert.Equal("bt2020", o.ColorPrimaries)
         Assert.Equal("yuv420p10le", o.PixFmt)
-        ' H.264: tone mapping σε SDR BT.709
+        ' H.264 χωρίς «Κράτα HDR»: tone mapping σε SDR BT.709
         Dim sdrPath = IO.Path.Combine(F.Dir, "hlg_sdr.mp4")
-        Dim b2 = ConvertArgs.Build(info, BuiltInPresets.All(True)(1), sdrPath, New String() {})
-        Assert.Contains("note.hdr.sdr", b2.Notes)
+        Dim h264 = BuiltInPresets.All(True)(1)
+        h264.KeepHdr = False
+        Dim b2 = ConvertArgs.Build(info, h264, sdrPath, New String() {})
+        Assert.Contains("note.hdr.tosdr", b2.Notes)
         Run(b2.Args)
         Assert.Equal("yuv420p", Probe(sdrPath).PixFmt)
+        ' H.264 με «Κράτα HDR» (προεπιλογή): βγαίνει HDR H.265
+        Dim keepPath = IO.Path.Combine(F.Dir, "hlg_keep.mp4")
+        Dim b3 = ConvertArgs.Build(info, BuiltInPresets.All(True)(1), keepPath, New String() {})
+        Run(b3.Args)
+        Dim kp = Probe(keepPath)
+        Assert.Equal("hevc", kp.VideoCodec)
+        Assert.Equal("arib-std-b67", kp.ColorTransfer)
     End Sub
 
     <Fact>
@@ -395,12 +422,12 @@ Public Class HdrTests
         Assert.Equal("arib-std-b67", o.ColorTransfer)
         Assert.Equal("yuv420p10le", o.PixFmt)
 
-        ' Καρέ στο stdout (JPEG) για τη στατική προεπισκόπηση
+        ' Καρέ στο stdout (BMP) για τη στατική προεπισκόπηση
         Dim frame = TimelineRenderer.Build(p, h265, "", New String() {}, New RenderOptions With {.Preview = True, .FrameAt = 1, .FrameToStdout = True, .TempDir = F.Dir, .HwDecode = True}, err)
         Dim cap = FfmpegRunner.CaptureBytesAsync(F.Tools.FfmpegPath, frame.Args, CancellationToken.None).GetAwaiter().GetResult()
         Assert.True(cap.Length > 1000)
-        Assert.Equal(&HFF, cap(0))
-        Assert.Equal(&HD8, cap(1))
+        Assert.Equal(AscW("B"c), CInt(cap(0)))
+        Assert.Equal(AscW("M"c), CInt(cap(1)))
 
         ' Ζωντανή ροή MPEG-TS από τη θέση 1"
         Dim live = TimelineRenderer.Build(p, h265, "", New String() {}, New RenderOptions With {.Preview = True, .LiveStream = True, .LiveFrom = 1, .TempDir = F.Dir, .HwDecode = True}, err)

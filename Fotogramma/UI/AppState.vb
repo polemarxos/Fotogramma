@@ -39,10 +39,28 @@ Namespace UI
         End Sub
 
         Public Shared Sub ReloadPresets()
-            Dim list = BuiltInPresets.All(Loc.Language = "el")
+            Dim greek = Loc.Language = "el"
+            Dim list = BuiltInPresets.All(greek)
+            Dim user = PresetStore.LoadUser()
+            Dim migrated = False
+            For Each p In user
+                ' Παλιά ονόματα (π.χ. "Quality with low size (Dolby Vision)") → νέα, στη γλώσσα της εφαρμογής.
+                Dim legacy = p.Name.Replace(BuiltInPresets.LegacyName, BuiltInPresets.BestName(greek))
+                If p.Name.StartsWith(BuiltInPresets.LegacyName, StringComparison.OrdinalIgnoreCase) AndAlso
+                   Not p.Name.StartsWith(BuiltInPresets.HandBrakeDefaultName, StringComparison.OrdinalIgnoreCase) AndAlso legacy <> p.Name Then
+                    p.Name = legacy
+                    migrated = True
+                End If
+                ' Ένα δικό σου preset με το ίδιο όνομα με ενσωματωμένο το αντικαθιστά (κρατάμε τις δικές σου ρυθμίσεις).
+                Dim canon = BuiltInPresets.CanonicalName(p.Name, greek)
+                If canon IsNot Nothing Then
+                    list.RemoveAll(Function(x) String.Equals(x.Name, canon, StringComparison.OrdinalIgnoreCase))
+                    If p.Name <> canon Then p.Name = canon : migrated = True
+                End If
+            Next
             Dim names As New HashSet(Of String)(list.Select(Function(p) p.Name), StringComparer.OrdinalIgnoreCase)
-            For Each p In PresetStore.LoadUser()
-                ' Δεν επιτρέπουμε διπλό όνομα με ενσωματωμένο preset.
+            For Each p In user
+                ' Δεν επιτρέπουμε διπλό όνομα.
                 Dim name = p.Name
                 Dim n = 2
                 While names.Contains(name)
@@ -52,7 +70,15 @@ Namespace UI
                 names.Add(name)
                 list.Add(p)
             Next
-            Presets = list
+            ' Αλφαβητικά, όπως στη γλώσσα της εφαρμογής.
+            Dim cmp = StringComparer.Create(Globalization.CultureInfo.GetCultureInfo(If(greek, "el-GR", "en-US")), True)
+            Presets = list.OrderBy(Function(p) p.Name, cmp).ToList()
+            If migrated Then
+                Try
+                    PresetStore.SaveUser(Presets)
+                Catch
+                End Try
+            End If
             RaiseEvent PresetsChanged(Nothing, EventArgs.Empty)
         End Sub
 
@@ -61,8 +87,17 @@ Namespace UI
             RaiseEvent PresetsChanged(Nothing, EventArgs.Empty)
         End Sub
 
+        ''' <summary>Το preset με αυτό το όνομα, αλλιώς το «Καλύτερη ποιότητα με μικρό μέγεθος».</summary>
+        Public Shared Function ResolvePreset(name As String) As Preset
+            Return If(FindPreset(name), If(FindPreset(BuiltInPresets.HandBrakeDefaultName), Presets.FirstOrDefault()))
+        End Function
+
         Public Shared Function FindPreset(name As String) As Preset
-            Return Presets.FirstOrDefault(Function(p) String.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+            Dim f = Presets.FirstOrDefault(Function(p) String.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+            If f IsNot Nothing Then Return f
+            ' Ενσωματωμένο με το όνομα της άλλης γλώσσας ή το παλιό όνομα
+            Dim canon = BuiltInPresets.CanonicalName(name, Loc.Language = "el")
+            Return If(canon Is Nothing, Nothing, Presets.FirstOrDefault(Function(p) String.Equals(p.Name, canon, StringComparison.OrdinalIgnoreCase)))
         End Function
 
         Public Shared Async Function RefreshEncodersAsync() As Task
@@ -101,6 +136,7 @@ Namespace UI
         End Sub
 
         Public Shared Sub ShowError(owner As IWin32Window, text As String)
+            AppLog.Write("message (error): " & text)
             MessageBox.Show(owner, text, "Fotogramma", MessageBoxButtons.OK, MessageBoxIcon.Error)
         End Sub
 

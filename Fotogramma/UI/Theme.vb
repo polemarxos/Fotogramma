@@ -32,6 +32,22 @@ Namespace UI
             End Get
         End Property
 
+        ''' <summary>Φόντο των «καρτών» (ενότητες του Inspector).</summary>
+        Public ReadOnly Property Card As Color
+            Get
+                Return If(Dark, Color.FromArgb(37, 38, 42), Color.White)
+            End Get
+        End Property
+
+        Private Function InCard(c As Control) As Boolean
+            Dim p = c.Parent
+            While p IsNot Nothing
+                If TypeOf p.Tag Is String AndAlso CStr(p.Tag) = "card" Then Return True
+                p = p.Parent
+            End While
+            Return False
+        End Function
+
         Public ReadOnly Property Surface2 As Color
             Get
                 Return If(Dark, Color.FromArgb(56, 58, 64), Color.FromArgb(228, 229, 233))
@@ -138,10 +154,14 @@ Namespace UI
                         ApplyItem(it)
                     Next
                 Case TypeOf c Is TrackBar
-                    c.BackColor = Back
+                    c.BackColor = If(InCard(c), Card, Back)
                 Case TypeOf c Is ProgressBar
                 Case TypeOf c Is Panel, TypeOf c Is SplitContainer, TypeOf c Is TableLayoutPanel, TypeOf c Is FlowLayoutPanel, TypeOf c Is UserControl
-                    If Not (TypeOf c.Tag Is String AndAlso CStr(c.Tag) = "keepcolor") Then
+                    If TypeOf c.Tag Is String AndAlso CStr(c.Tag) = "card" Then
+                        c.BackColor = Card : c.ForeColor = Fore
+                    ElseIf InCard(c) Then
+                        c.BackColor = Card : c.ForeColor = Fore
+                    ElseIf Not (TypeOf c.Tag Is String AndAlso CStr(c.Tag) = "keepcolor") Then
                         c.BackColor = Back : c.ForeColor = Fore
                     End If
                     If TypeOf c Is Panel AndAlso DirectCast(c, Panel).AutoScroll Then DarkScrollbars(c)

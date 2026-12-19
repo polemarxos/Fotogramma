@@ -63,6 +63,16 @@ Public Class EffectsTests
         Dim p = Project.CreateDefault()
         Assert.Single(p.TracksOf(TrackKind.Effect))
         Assert.Equal("FX1", p.TrackName(p.TracksOf(TrackKind.Effect)(0)))
+        ' Χωρίς βίντεο δεν μπαίνει εφέ
+        Assert.Null(TimelineOps.AddEffect(p, "bw", 0))
+        Dim vi As New MediaInfo With {.Path = "x.mp4", .Duration = 10, .Width = 1920, .Height = 1080, .Fps = 30}
+        vi.Streams.Add(New StreamInfo With {.Index = 0, .Kind = "video", .Codec = "h264"})
+        TimelineOps.AddMedia(p, vi, 0)
+        ' Με την κεφαλή στο τέλος (ή μετά) το εφέ μπαίνει μέσα στο βίντεο
+        Dim late = TimelineOps.AddEffect(p, "sepia", 10)
+        Assert.Equal(7, late.Start, 3)
+        Assert.Equal(10, late.End, 3)
+        p.TracksOf(TrackKind.Effect)(0).Clips.Clear()
         ' Εφέ στην ίδια θέση πάνε σε νέο κανάλι FX (έως 3)
         TimelineOps.AddEffect(p, "bw", 0)
         TimelineOps.AddEffect(p, "grain", 1)

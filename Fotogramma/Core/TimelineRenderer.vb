@@ -100,11 +100,13 @@ Namespace Core
             Dim total = p.Duration
             If total <= 0.01 Then errorKey = "err.emptytimeline" : Return Nothing
             Dim rs = 0.0, re = total
+            Dim oneFrame = 1 / Math.Max(1, If(p.Fps > 0, p.Fps, 30))
             If opt.FrameAt >= 0 Then
-                rs = Math.Min(opt.FrameAt, Math.Max(0, total - 0.01))
-                re = Math.Min(total, rs + 2 / Math.Max(1, p.Fps))
+                ' Στο τέλος της γραμμής δεν υπάρχει καρέ: το τελευταίο είναι 1–2 καρέ πριν.
+                rs = Math.Max(0, Math.Min(opt.FrameAt, total - 2 * oneFrame))
+                re = Math.Min(total, rs + 2 * oneFrame)
             ElseIf opt.LiveStream Then
-                rs = Math.Max(0, Math.Min(opt.LiveFrom, total - 0.05))
+                rs = Math.Max(0, Math.Min(opt.LiveFrom, total - 0.25))
             ElseIf opt.UseRange AndAlso p.HasRange Then
                 rs = Math.Max(0, p.RangeIn) : re = Math.Min(total, p.RangeOut)
             End If
@@ -121,6 +123,8 @@ Namespace Core
 
             Dim W = Math.Max(16, p.Width - (p.Width Mod 2)), H = Math.Max(16, p.Height - (p.Height Mod 2))
             Dim fps = If(p.Fps > 0, p.Fps, 30)
+            ' Η προεπισκόπηση αποδίδεται το πολύ στα 30 καρέ/δευτ., για να προλαβαίνει (π.χ. βίντεο κινητού 60 fps με HDR).
+            If opt.Preview AndAlso fps > 30.5 Then fps = fps / Math.Ceiling(fps / 30)
             Dim scaleText = H / 1080.0
             If opt.Preview Then
                 Dim k = Math.Min(1.0, Math.Max(160, opt.PreviewSize) / CDbl(Math.Max(W, H)))
@@ -147,7 +151,17 @@ Namespace Core
             ' HDR: αν υπάρχει βίντεο HDR και η έξοδος μπορεί (H.265/AV1/VP9, όχι προεπισκόπηση), όλη η επεξεργασία γίνεται σε 10-bit.
             Dim hdrClip = p.TracksOf(TrackKind.Video).Where(Function(x) Not x.Hidden).SelectMany(Function(x) x.Clips).
                           FirstOrDefault(Function(c) c.Info IsNot Nothing AndAlso c.Info.IsHdr AndAlso c.End > rs AndAlso c.Start < re)
-            Dim hdrOut = hdrClip IsNot Nothing AndAlso Not opt.Preview AndAlso Not frameMode AndAlso Not preset.IsAudioOnly AndAlso
+            ' Κράτα HDR: το H.264 δεν κρατά HDR, άρα H.265 (όπως στη μαζική μετατροπή).
+            If hdrClip IsNot Nothing AndAlso Not opt.Preview AndAlso Not frameMode AndAlso preset.KeepHdr AndAlso preset.VideoCodec = VideoCodecKind.H264 Then
+                Dim q = preset.Clone()
+                q.Name = preset.Name
+                q.VideoCodec = VideoCodecKind.H265
+                q.TenBit = True
+                If q.Container = "webm" Then q.Container = "mkv"
+                preset = q
+                r.Notes.Add("note.hdr.h265")
+            End If
+            Dim hdrOut = hdrClip IsNot Nothing AndAlso Not opt.Preview AndAlso Not frameMode AndAlso Not preset.IsAudioOnly AndAlso preset.KeepHdr AndAlso
                          preset.VideoCodec <> VideoCodecKind.H264 AndAlso preset.VideoCodec <> VideoCodecKind.Copy
             Dim alphaFmt = If(hdrOut, "yuva420p10le", "yuva420p")
             ' Όλα αποδίδονται με αρχή το rs (0 = rs), και κάθε κλιπ που αρχίζει πριν από το rs διαβάζεται από τη θέση που χρειάζεται.
@@ -469,7 +483,8 @@ Namespace Core
 
             If frameMode Then
                 If opt.FrameToStdout Then
-                    a.AddRange({"-frames:v", "1", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "-"})
+                    ' BMP: γρήγορο, χωρίς τους περιορισμούς του mjpeg (εύρος χρωμάτων) στις νέες εκδόσεις του ffmpeg.
+                    a.AddRange({"-frames:v", "1", "-c:v", "bmp", "-pix_fmt", "bgr24", "-f", "image2pipe", "-"})
                 Else
                     a.AddRange({"-frames:v", "1", "-update", "1", outputPath})
                 End If
@@ -507,7 +522,7 @@ Namespace Core
                         If hdrClip.Info.DolbyVisionProfile > 0 Then r.Notes.Add("note.dv.timeline")
                     Else
                         a.AddRange(Encoders.VideoArgs(preset, hw, target))
-                        If hdrClip IsNot Nothing AndAlso preset.VideoCodec = VideoCodecKind.H264 Then r.Notes.Add("note.hdr.sdr")
+                        If hdrClip IsNot Nothing AndAlso Not preset.KeepHdr Then r.Notes.Add("note.hdr.tosdr")
                     End If
                     If preset.VideoCodec = VideoCodecKind.H265 AndAlso (container = "mp4" OrElse container = "mov") Then a.AddRange({"-tag:v", "hvc1"})
                 End If
@@ -531,6 +546,38 @@ Namespace Core
             If (container = "mp4" OrElse container = "mov" OrElse container = "m4a") AndAlso (opt.Preview OrElse preset.WebOptimized) Then a.AddRange({"-movflags", "+faststart"})
             a.AddRange({"-max_muxing_queue_size", "4096", outputPath})
             Return r
+        End Function
+
+        ''' <summary>
+        ''' Τι θα βγει στην εξαγωγή, με πραγματικές τιμές: ανάλυση, fps, κωδικοποιητής, HDR/SDR, ήχος.
+        ''' </summary>
+        Public Function ExportSummary(p As Project, preset As Preset, avail As ICollection(Of String)) As String
+            If p Is Nothing OrElse preset Is Nothing Then Return ""
+            Dim parts As New List(Of String)
+            Dim hdrClip = p.TracksOf(TrackKind.Video).Where(Function(t) Not t.Hidden).SelectMany(Function(t) t.Clips).
+                          FirstOrDefault(Function(c) c.Info IsNot Nothing AndAlso c.Info.IsHdr)
+            If preset.IsAudioOnly Then
+                parts.Add(Loc.L("sum.audioonly"))
+            Else
+                Dim sz = ConvertArgs.OutputSize(p.Width, p.Height, preset.MaxWidth, preset.MaxHeight, preset.AllowUpscale)
+                parts.Add(sz.W.ToString(CultureInfo.InvariantCulture) & "×" & sz.H.ToString(CultureInfo.InvariantCulture))
+                Dim fps = If(preset.Fps > 0, preset.Fps, p.Fps)
+                parts.Add(fps.ToString("0.##", CultureInfo.InvariantCulture) & " fps")
+                Dim codec = preset.VideoCodec
+                Dim keepHdr = hdrClip IsNot Nothing AndAlso preset.KeepHdr
+                If keepHdr AndAlso codec = VideoCodecKind.H264 Then codec = VideoCodecKind.H265
+                Dim fb As Boolean
+                Dim hw = Encoders.ResolveHardware(codec, preset.Hardware, avail, fb)
+                Dim tenBit = keepHdr OrElse (preset.TenBit AndAlso (codec <> VideoCodecKind.H264 OrElse hw = HardwareKind.Cpu))
+                parts.Add(codec.ToString().Replace("H264", "H.264").Replace("H265", "H.265") & If(tenBit, " 10-bit", "") & " (" & Encoders.EncoderName(codec, hw) & ")")
+                If hdrClip IsNot Nothing Then parts.Add(If(keepHdr, If(hdrClip.Info.ColorTransfer = "arib-std-b67", "HDR (HLG)", "HDR10"), "SDR"))
+            End If
+            Select Case preset.AudioCodec
+                Case AudioCodecKind.None
+                Case AudioCodecKind.Copy, AudioCodecKind.FLAC : parts.Add(preset.AudioCodec.ToString().ToUpperInvariant())
+                Case Else : parts.Add(preset.AudioCodec.ToString().ToUpperInvariant().Replace("OPUS", "Opus") & " " & preset.AudioBitrateKbps.ToString(CultureInfo.InvariantCulture) & "k")
+            End Select
+            Return String.Join(" · ", parts)
         End Function
 
         Private Function IsImage(c As TimelineClip) As Boolean

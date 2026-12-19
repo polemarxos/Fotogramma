@@ -25,6 +25,7 @@ Namespace UI
         Public Sub New()
             AutoScroll = True
             Controls.Add(stack)
+            AddHandler resizeTimer.Tick, AddressOf ResizeTick
         End Sub
 
         Public Sub ShowFor(p As Project, clips As IEnumerable(Of TimelineClip))
@@ -35,6 +36,7 @@ Namespace UI
 
         Public Sub Rebuild()
             _loading = True
+            _builtWidth = ContentWidth
             SuspendLayout()
             stack.SuspendLayout()
             For Each c As Control In stack.Controls.Cast(Of Control).ToList()
@@ -70,20 +72,24 @@ Namespace UI
             End Get
         End Property
 
-        Private Function Section(title As String, ParamArray rows As (Label As String, Ctl As Control)()) As SectionPanel
-            Dim g = UiKit.Grid()
-            g.Dock = DockStyle.None
+        Private Function Section(title As String, ParamArray rows As (Label As String, Ctl As Control)()) As InspectorCard
+            Dim card As New InspectorCard(title, ContentWidth)
             For Each r In rows
-                AddRow(g, r.Label, r.Ctl)
+                ' "" = χωρίς ετικέτα αλλά στη στήλη των ρυθμίσεων, Nothing = όλο το πλάτος
+                card.AddRow(r.Label, r.Ctl)
             Next
-            Dim s As New SectionPanel(title, g) With {.Dock = DockStyle.None, .MinimumSize = New Size(ContentWidth, 0)}
-            stack.Controls.Add(s)
-            Return s
+            stack.Controls.Add(card)
+            Return card
+        End Function
+
+        ''' <summary>Πλάτος για ένα πεδίο στη στήλη ρυθμίσεων, αφήνοντας χώρο για «extra» pixels (κουμπιά δίπλα).</summary>
+        Private Function FieldWidth(extra As Integer) As Integer
+            Return Math.Max(80, ContentWidth - 20 - InspectorCard.LabelWidth - extra)
         End Function
 
         Private Function Info(text As String) As Label
             Dim l = Lbl(text, True)
-            l.MaximumSize = New Size(ContentWidth - 10, 0)
+            l.MaximumSize = New Size(ContentWidth - 24, 0)
             Return l
         End Function
 
@@ -131,7 +137,7 @@ Namespace UI
         End Function
 
         Private Sub Header(title As String, subtitle As String, glyph As String)
-            Dim t As New Label With {.Text = title, .AutoSize = True, .Font = New Font("Segoe UI Semibold", 12.0F), .MaximumSize = New Size(ContentWidth, 0), .Margin = New Padding(0, 2, 0, 0)}
+            Dim t As New Label With {.Text = title, .AutoSize = True, .Font = New Font("Segoe UI Semibold", 13.0F), .MaximumSize = New Size(ContentWidth, 0), .Margin = New Padding(0, 4, 0, 0)}
             stack.Controls.Add(t)
             If subtitle <> "" Then
                 Dim s = Info(subtitle)
@@ -179,7 +185,8 @@ Namespace UI
             Section(Loc.L("ins.format"), (Loc.L("ins.size"), size), (Loc.L("ins.fps"), fps))
 
             ' Υπότιτλοι
-            Dim txt As New TextBox With {.Width = Math.Max(120, ContentWidth - 150), .ReadOnly = True, .Text = Path.GetFileName(_project.SubtitlePath), .Margin = New Padding(3, 5, 3, 3)}
+            Dim txt As New TextBox With {.Width = FieldWidth(70), .ReadOnly = True, .Text = Path.GetFileName(_project.SubtitlePath), .Margin = New Padding(0, 5, 3, 3),
+                                         .PlaceholderText = Loc.L("ins.subs.none")}
             tip.SetToolTip(txt, _project.SubtitlePath)
             Dim browse = IconBtn(Icons.OpenFile, Loc.L("ins.subs.browse"), Sub()
                                                                                Using dlg As New OpenFileDialog With {.Filter = Loc.L("filter.subs")}
@@ -198,7 +205,9 @@ Namespace UI
             AddHandler burn.CheckedChanged, Sub() Change("burn", Sub() _project.BurnSubtitles = burn.Checked)
             Dim radios As New FlowLayoutPanel With {.FlowDirection = FlowDirection.TopDown, .AutoSize = True, .WrapContents = False}
             radios.Controls.AddRange({burn, soft})
-            Section(Loc.L("ed.g.subs"), (Nothing, Flow(txt, browse, clear)), (Nothing, radios))
+            Dim fileRow = Flow(txt, browse, clear)
+            fileRow.WrapContents = False
+            Section(Loc.L("ed.g.subs"), (Loc.L("ins.subs.file"), fileRow), (Loc.L("ins.subs.mode"), radios))
 
             ' Εύρος εξαγωγής
             Dim rangeText = If(_project.HasRange, TimeUtil.ToDisplay(_project.RangeIn) & "  –  " & TimeUtil.ToDisplay(_project.RangeOut), Loc.L("ins.range.none"))
@@ -209,7 +218,7 @@ Namespace UI
                                                          Rebuild()
                                                      End Sub, False, Nothing, "", Icons.Cancel)
             clr.Enabled = _project.HasRange
-            Section(Loc.L("ins.range"), (Nothing, Lbl(rangeText)), (Nothing, clr), (Nothing, Info(Loc.L("ins.range.hint"))))
+            Section(Loc.L("ins.range"), (Loc.L("ins.range.value"), Lbl(rangeText)), ("", clr), (Nothing, Info(Loc.L("ins.range.hint"))))
 
             Section(Loc.L("ins.tips"), (Nothing, Info(Loc.L("ins.tips.text"))))
         End Sub
@@ -297,7 +306,7 @@ Namespace UI
             Header(Effects.DisplayName(c.Effect), Effects.CategoryName(If(def?.Category, EffectCategory.Look)) & " · " & TimingText(c), Icons.Filter)
             If def Is Nothing Then Return
             ' Αλλαγή εφέ (ίδιου είδους: μετάβαση ή φίλτρο)
-            Dim kind = Combo(Math.Max(160, ContentWidth - 130))
+            Dim kind = Combo(FieldWidth(0))
             For Each d In Effects.All.Where(Function(x) x.IsTransition = def.IsTransition)
                 kind.Items.Add(New Item(Of String)(Effects.DisplayName(d.Id), d.Id))
             Next
@@ -313,7 +322,7 @@ Namespace UI
                                                   End Sub
             Dim rows As New List(Of (String, Control)) From {(Loc.L("ins.fx.kind"), kind)}
             If def.UsesAmount Then
-                Dim tb As New TrackBar With {.Minimum = 0, .Maximum = 100, .TickFrequency = 10, .Value = CInt(Math.Round(c.Amount * 100)), .Width = Math.Max(120, ContentWidth - 190), .AutoSize = False, .Height = 30}
+                Dim tb As New TrackBar With {.Minimum = 0, .Maximum = 100, .TickFrequency = 10, .Value = CInt(Math.Round(c.Amount * 100)), .Width = FieldWidth(48), .AutoSize = False, .Height = 30}
                 Dim val = Lbl(CInt(Math.Round(c.Amount * 100)).ToString() & "%", True)
                 AddHandler tb.ValueChanged, Sub()
                                                 val.Text = tb.Value.ToString() & "%"
@@ -331,7 +340,7 @@ Namespace UI
                 rows.Add((Loc.L("ins.fx.direction"), dir))
             End If
             If def.HasLut Then
-                Dim txt As New TextBox With {.Width = Math.Max(100, ContentWidth - 170), .ReadOnly = True, .Text = Path.GetFileName(c.LutPath), .Margin = New Padding(3, 5, 3, 3)}
+                Dim txt As New TextBox With {.Width = FieldWidth(40), .ReadOnly = True, .Text = Path.GetFileName(c.LutPath), .Margin = New Padding(3, 5, 3, 3)}
                 tip.SetToolTip(txt, c.LutPath)
                 Dim browse = IconBtn(Icons.OpenFile, Loc.L("ins.fx.lut"), Sub()
                                                                               Using dlg As New OpenFileDialog With {.Filter = "LUT (*.cube)|*.cube|*.*|*.*"}
@@ -431,7 +440,7 @@ Namespace UI
 
         Private Sub BuildText(c As TimelineClip)
             Header(Loc.L("ins.text"), TimingText(c), Icons.Font)
-            Dim tb As New TextBox With {.Multiline = True, .Text = c.Text.Replace(vbLf, vbCrLf).Replace(vbCr & vbCrLf, vbCrLf), .Width = ContentWidth - 4, .Height = 72,
+            Dim tb As New TextBox With {.Multiline = True, .Text = c.Text.Replace(vbLf, vbCrLf).Replace(vbCr & vbCrLf, vbCrLf), .Width = ContentWidth - 22, .Height = 72,
                                         .ScrollBars = ScrollBars.Vertical, .AcceptsReturn = True}
             AddHandler tb.TextChanged, Sub() Change("text" & c.Id, Sub() c.Text = tb.Text.Replace(vbCrLf, vbLf))
             Dim size = Num(8, 300, c.FontSize, 0, 70)
@@ -483,11 +492,20 @@ Namespace UI
             Section(Loc.L("ins.timing.title"), rows.ToArray())
         End Sub
 
+        Private _builtWidth As Integer
+        Private ReadOnly resizeTimer As New Timer With {.Interval = 120}
+
         Protected Overrides Sub OnResize(eventargs As EventArgs)
             MyBase.OnResize(eventargs)
-            For Each s In stack.Controls.OfType(Of SectionPanel)()
-                s.MinimumSize = New Size(ContentWidth, 0)
-            Next
+            ' Οι κάρτες έχουν σταθερό πλάτος: ξαναχτίζονται (με μικρή καθυστέρηση) όταν αλλάξει το πλάτος.
+            If _project Is Nothing OrElse Math.Abs(ContentWidth - _builtWidth) < 6 Then Return
+            resizeTimer.Stop()
+            resizeTimer.Start()
+        End Sub
+
+        Private Sub ResizeTick(sender As Object, e As EventArgs)
+            resizeTimer.Stop()
+            If Not IsDisposed AndAlso Math.Abs(ContentWidth - _builtWidth) >= 6 Then Rebuild()
         End Sub
 
         Protected Overrides Sub Dispose(disposing As Boolean)

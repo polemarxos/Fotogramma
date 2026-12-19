@@ -23,6 +23,7 @@ Namespace Core
         Public Function Build(info As MediaInfo, p As Preset, outputPath As String, availableEncoders As ICollection(Of String),
                               Optional cropValue As String = "") As BuildResult
             Dim r As New BuildResult
+            p = AdaptForHdr(info, p, r)
             Dim a = r.Args
             a.AddRange(CommonPrefix())
             a.AddRange({"-i", info.Path})
@@ -75,7 +76,7 @@ Namespace Core
                 If p.VideoCodec <> VideoCodecKind.Copy Then
                     Dim vf = VideoFilters(info, p, cropValue)
                     ' HDR σε H.264 (SDR): tone mapping ώστε τα χρώματα να μη βγουν ξεθωριασμένα.
-                    If info.IsHdr AndAlso p.VideoCodec = VideoCodecKind.H264 Then vf.Add(ToneMapFilter(info))
+                    If info.IsHdr AndAlso Not p.KeepHdr Then vf.Add(ToneMapFilter(info))
                     If vf.Count > 0 Then a.AddRange({"-vf", String.Join(",", vf)})
                 End If
                 Dim hx = Hdr(info, p, hw, r)
@@ -114,13 +115,37 @@ Namespace Core
         ''' HDR: 10-bit και σωστά χρώματα (BT.2020, PQ ή HLG) ώστε το αποτέλεσμα να παίζει ως HDR.
         ''' Dolby Vision: μόνο με τον x265 (-dolbyvision), αν το ζητά το preset· αλλιώς κρατιέται η βάση HDR.
         ''' </summary>
+        ''' <summary>
+        ''' Αυτόματη προσαρμογή για πηγές HDR: με «Κράτα HDR» το H.264 γίνεται H.265 (το H.264 δεν κρατά HDR) και,
+        ''' όταν κρατιέται το Dolby Vision, η εικόνα δεν αλλάζει μέγεθος/κάδρο. Χωρίς «Κράτα HDR»: SDR με tone mapping.
+        ''' </summary>
+        Public Function AdaptForHdr(info As MediaInfo, p As Preset, r As BuildResult) As Preset
+            If info Is Nothing OrElse Not info.IsHdr OrElse p.VideoCodec = VideoCodecKind.Copy OrElse p.VideoCodec = VideoCodecKind.None OrElse p.IsAudioOnly Then Return p
+            If Not p.KeepHdr Then
+                r.Notes.Add("note.hdr.tosdr")
+                Return p
+            End If
+            Dim q = p.Clone()
+            q.Name = p.Name
+            q.BuiltIn = p.BuiltIn
+            If q.VideoCodec = VideoCodecKind.H264 Then
+                q.VideoCodec = VideoCodecKind.H265
+                q.TenBit = True
+                If q.Container = "webm" Then q.Container = "mkv"
+                r.Notes.Add("note.hdr.h265")
+            End If
+            If info.DolbyVisionProfile > 0 AndAlso q.KeepDolbyVision AndAlso q.VideoCodec = VideoCodecKind.H265 Then
+                If q.AutoCrop OrElse q.MaxWidth > 0 OrElse q.MaxHeight > 0 Then r.Notes.Add("note.dv.nosize")
+                q.AutoCrop = False
+                q.MaxWidth = 0 : q.MaxHeight = 0
+            End If
+            Return q
+        End Function
+
         Public Function Hdr(info As MediaInfo, p As Preset, hw As HardwareKind, r As BuildResult) As (Preset As Preset, Args As List(Of String), Cpu As Boolean)
             Dim args As New List(Of String)
             If info Is Nothing OrElse Not info.IsHdr OrElse p.VideoCodec = VideoCodecKind.Copy OrElse p.VideoCodec = VideoCodecKind.None Then Return (p, args, False)
-            If p.VideoCodec = VideoCodecKind.H264 Then
-                r.Notes.Add("note.hdr.sdr")
-                Return (p, args, False)
-            End If
+            If Not p.KeepHdr OrElse p.VideoCodec = VideoCodecKind.H264 Then Return (p, args, False)
             Dim q = p.Clone()
             q.Name = p.Name
             q.TenBit = True
@@ -259,6 +284,24 @@ Namespace Core
             Else
                 Return String.Format(CultureInfo.InvariantCulture, "scale=w=-2:h={0}", maxH)
             End If
+        End Function
+
+        ''' <summary>Η τελική ανάλυση (ίδια λογική με το ScaleFilter).</summary>
+        Public Function OutputSize(srcW As Integer, srcH As Integer, maxW As Integer, maxH As Integer, allowUpscale As Boolean) As (W As Integer, H As Integer)
+            If srcW <= 0 OrElse srcH <= 0 Then Return (srcW, srcH)
+            If ScaleFilter(srcW, srcH, maxW, maxH, allowUpscale) = "" Then Return (srcW, srcH)
+            If maxW > 0 AndAlso maxH > 0 AndAlso srcH > srcW AndAlso maxW > maxH Then
+                Dim t = maxW : maxW = maxH : maxH = t
+            End If
+            Dim k As Double
+            If maxW > 0 AndAlso maxH > 0 Then
+                k = Math.Min(maxW / CDbl(srcW), maxH / CDbl(srcH))
+            ElseIf maxW > 0 Then
+                k = maxW / CDbl(srcW)
+            Else
+                k = maxH / CDbl(srcH)
+            End If
+            Return (Math.Max(2, CInt(Math.Floor(srcW * k / 2)) * 2), Math.Max(2, CInt(Math.Floor(srcH * k / 2)) * 2))
         End Function
 
         Public Const MinTargetKbps As Integer = 150

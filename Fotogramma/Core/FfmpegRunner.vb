@@ -86,6 +86,7 @@ Namespace Core
             Dim parser As New ProgressParser(durationSec)
             Dim errBuf As New StringBuilder()
             Dim result As New RunResult
+            AppLog.Write("run: " & AppLog.CommandLine(exe, args))
 
             Using p As New Process With {.StartInfo = psi, .EnableRaisingEvents = True}
                 AddHandler p.OutputDataReceived, Sub(s, e)
@@ -122,6 +123,13 @@ Namespace Core
                     result.ErrorText = errBuf.ToString().Trim()
                 End SyncLock
             End Using
+            If result.Cancelled Then
+                AppLog.Write("run: cancelled")
+            ElseIf result.ExitCode <> 0 Then
+                AppLog.Write("run: exit " & result.ExitCode.ToString() & Environment.NewLine & "    " & AppLog.Tail(result.ErrorText, 25))
+            Else
+                AppLog.Write("run: ok")
+            End If
             Return result
         End Function
 
@@ -170,7 +178,10 @@ Namespace Core
                     End Try
                 End Using
                 Await errTask.ConfigureAwait(False)
-                If p.ExitCode <> 0 Then Throw New InvalidOperationException(ShortError(errTask.Result))
+                If p.ExitCode <> 0 Then
+                    AppLog.Write("capture failed (exit " & p.ExitCode.ToString() & "): " & AppLog.CommandLine(exe, args) & Environment.NewLine & "    " & AppLog.Tail(errTask.Result, 20))
+                    Throw New InvalidOperationException(ShortError(errTask.Result))
+                End If
                 Return ms.ToArray()
             End Using
         End Function
