@@ -445,7 +445,8 @@ Namespace Core
                 End If
 
                 Dim post2 As New List(Of String)
-                If p.SubtitlePath <> "" AndAlso p.BurnSubtitles Then
+                ' Στην προεπισκόπηση φαίνονται πάντα (και όταν θα μπουν ως ξεχωριστό track), για να τους βλέπει ο χρήστης.
+                If p.SubtitlePath <> "" AndAlso (p.BurnSubtitles OrElse opt.Preview OrElse frameMode) AndAlso IO.File.Exists(p.SubtitlePath) Then
                     ' Οι υπότιτλοι έχουν τους χρόνους της γραμμής: προσωρινή μετατόπιση κατά rs.
                     If rs > 0 Then post2.Add("setpts=PTS+" & F(rs) & "/TB")
                     post2.Add("subtitles=filename=" & FilterPath(p.SubtitlePath))

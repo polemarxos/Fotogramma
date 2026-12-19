@@ -69,6 +69,9 @@ Namespace UI
         Private ReadOnly lblCues As New Label With {.AutoSize = False, .Dock = DockStyle.Fill, .AutoEllipsis = True, .Tag = "muted", .TextAlign = ContentAlignment.MiddleLeft}
         Private ReadOnly lblNote As New Label With {.AutoSize = True, .Tag = "muted", .Margin = New Padding(3, 6, 3, 3)}
         Private ReadOnly btnAll As Button
+        Private ReadOnly btnAddFile As Button
+        Private ReadOnly btnRemoveFile As Button
+        Private _editable As Boolean
         Private ReadOnly _burnFiles As New Dictionary(Of String, String)
         Private _cts As CancellationTokenSource
         Private _cueTrack As StreamInfo
@@ -79,8 +82,11 @@ Namespace UI
             lvCues.Columns.Add("", 80)
             lvCues.Columns.Add("", 600)
             btnAll = Btn(Loc.L("subs.applyall"), Sub() RaiseApplyAll())
+            btnAddFile = Btn(Loc.L("subs.addfile"), Sub() AddFiles(), False, Nothing, "", Icons.Add)
+            btnRemoveFile = Btn(Loc.L("subs.removefile"), Sub() RemoveFile())
             Dim tip As New ToolTip()
             tip.SetToolTip(btnAll, Loc.L("subs.applyall.tip"))
+            tip.SetToolTip(btnAddFile, Loc.L("subs.addfile.tip"))
 
             Dim left As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 4}
             left.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
@@ -89,7 +95,7 @@ Namespace UI
             left.RowStyles.Add(New RowStyle(SizeType.AutoSize))
             left.Controls.Add(lvTracks, 0, 0)
             left.Controls.Add(Flow(Lbl(Loc.L("subs.burn.label")), cbBurn), 0, 1)
-            left.Controls.Add(btnAll, 0, 2)
+            left.Controls.Add(Flow(btnAddFile, btnRemoveFile, btnAll), 0, 2)
             left.Controls.Add(lblNote, 0, 3)
             ' Η σημείωση αναδιπλώνεται στο πλάτος της στήλης· οι στήλες της λίστας γεμίζουν το πλάτος.
             AddHandler left.SizeChanged, Sub()
@@ -121,11 +127,12 @@ Namespace UI
             AddHandler lvTracks.ItemChecked, Sub() Save()
             AddHandler cbBurn.SelectedIndexChanged, Sub()
                                                         Save()
-                                                        Dim s = _job?.Info?.Subtitles.FirstOrDefault(Function(x) x.Index = SelectedValue(cbBurn, -1))
+                                                        Dim s = _job?.AllSubs().FirstOrDefault(Function(x) x.Index = SelectedValue(cbBurn, -1))
                                                         If s IsNot Nothing AndAlso Not _loading Then ShowCues(s)
                                                     End Sub
             AddHandler lvTracks.SelectedIndexChanged, Sub()
                                                          If lvTracks.SelectedItems.Count = 1 Then ShowCues(DirectCast(lvTracks.SelectedItems(0).Tag, StreamInfo))
+                                                         UpdateFileButtons()
                                                      End Sub
             AddHandler lvCues.SelectedIndexChanged, Sub()
                                                        If lvCues.SelectedItems.Count = 1 Then ShowFrame(DirectCast(lvCues.SelectedItems(0).Tag, SubtitleCue))
@@ -144,17 +151,18 @@ Namespace UI
             lblCues.Text = ""
             If job Is Nothing OrElse preset Is Nothing Then ShowEmpty(Loc.L("tracks.pick")) : Return
             If job.Info Is Nothing Then ShowEmpty(Loc.L("subs.loading")) : Return
-            If job.Info.Subtitles.Count = 0 Then ShowEmpty(Loc.L("subs.nosubs")) : Return
+            If Not job.Info.HasVideo Then ShowEmpty(Loc.L("subs.nosubs")) : Return
             ShowBody()
+            _editable = editable
             _loading = True
             Try
-                Dim cur = If(job.Subs, SubtitleChoice.FromPreset(job.Info, preset))
+                Dim cur = job.EffectiveSubs(preset)
                 lvTracks.BeginUpdate()
                 lvTracks.Items.Clear()
                 cbBurn.Items.Clear()
                 cbBurn.Items.Add(New Item(Of Integer)(Loc.L("subs.burn.none"), -1))
-                For Each s In job.Info.Subtitles
-                    Dim flags As New List(Of String) From {If(s.IsImageSubtitle, Loc.L("subs.image"), Loc.L("subs.text"))}
+                For Each s In job.AllSubs()
+                    Dim flags As New List(Of String) From {If(s.IsExternal, Loc.L("subs.external"), If(s.IsImageSubtitle, Loc.L("subs.image"), Loc.L("subs.text")))}
                     If s.IsDefault Then flags.Add(Loc.L("subs.default"))
                     If s.IsForced Then flags.Add(Loc.L("subs.forced"))
                     lvTracks.Items.Add(New ListViewItem({s.Describe(), String.Join(", ", flags)}) With {.Tag = s, .Checked = cur.Keep.Contains(s.Index)})
@@ -167,16 +175,69 @@ Namespace UI
                 cbBurn.Enabled = editable AndAlso Not copy
                 lvTracks.Enabled = editable
                 btnAll.Enabled = editable
+                btnAddFile.Enabled = editable
                 lblNote.Text = If(copy, Loc.L("subs.copynote"), If(preset.Container <> "mkv", Loc.L("subs.mp4note"), ""))
+                If lvTracks.Items.Count = 0 Then lblCues.Text = Loc.L("subs.nosubs") & " " & Loc.L("subs.addfile.tip")
             Finally
                 _loading = False
             End Try
             If lvTracks.Items.Count > 0 Then lvTracks.Items(0).Selected = True
+            UpdateFileButtons()
+        End Sub
+
+        Private Sub UpdateFileButtons()
+            Dim sel = If(lvTracks.SelectedItems.Count = 1, DirectCast(lvTracks.SelectedItems(0).Tag, StreamInfo), Nothing)
+            btnRemoveFile.Visible = sel IsNot Nothing AndAlso sel.IsExternal
+            btnRemoveFile.Enabled = _editable
+        End Sub
+
+        ''' <summary>Εξωτερικά αρχεία υποτίτλων για το επιλεγμένο βίντεο (μένουν ως track· μπορούν και να καούν).</summary>
+        Private Sub AddFiles()
+            If _job?.Info Is Nothing Then Return
+            Using dlg As New OpenFileDialog With {.Filter = Loc.L("filter.subs"), .Multiselect = True, .Title = Loc.L("subs.addfile")}
+                Try
+                    dlg.InitialDirectory = Path.GetDirectoryName(_job.Path)
+                Catch
+                End Try
+                If dlg.ShowDialog(FindForm()) <> DialogResult.OK Then Return
+                AddExternal(dlg.FileNames)
+            End Using
+        End Sub
+
+        Friend Sub AddExternal(files As IEnumerable(Of String))
+            Dim cur = _job.EffectiveSubs(_preset)
+            Dim stem = Path.GetFileNameWithoutExtension(_job.Path)
+            For Each f In files
+                If _job.ExternalSubs.Any(Function(x) String.Equals(x.Path, f, StringComparison.OrdinalIgnoreCase)) Then Continue For
+                _job.ExternalSubs.Add(New ExternalSubtitle With {.Path = f, .Language = SubtitleChoice.LanguageFromFileName(f, stem)})
+                cur.Keep.Add(SubtitleChoice.ExternalBase + _job.ExternalSubs.Count - 1)
+            Next
+            _job.Subs = cur
+            RaiseChanged()
+            Bind(_job, _preset, _editable)
+        End Sub
+
+        Private Sub RemoveFile()
+            If lvTracks.SelectedItems.Count <> 1 Then Return
+            Dim s = DirectCast(lvTracks.SelectedItems(0).Tag, StreamInfo)
+            If Not s.IsExternal Then Return
+            Dim cur = _job.EffectiveSubs(_preset)
+            Dim i = s.Index - SubtitleChoice.ExternalBase
+            ' Τα αναγνωριστικά των επόμενων αρχείων μετακινούνται κατά ένα.
+            Dim remap = Function(id As Integer) If(id < SubtitleChoice.ExternalBase, id, If(id = s.Index, -1, If(id > s.Index, id - 1, id)))
+            Dim r As New SubtitleChoice With {.BurnIn = remap(cur.BurnIn)}
+            r.Keep.AddRange(cur.Keep.Select(remap).Where(Function(x) x >= 0))
+            _job.ExternalSubs.RemoveAt(i)
+            r.External = _job.ExternalSubs
+            _job.Subs = r
+            RaiseChanged()
+            Bind(_job, _preset, _editable)
         End Sub
 
         Private Sub Save()
+
             If _loading OrElse _job?.Info Is Nothing Then Return
-            Dim r As New SubtitleChoice With {.BurnIn = If(cbBurn.Enabled, SelectedValue(cbBurn, -1), -1)}
+            Dim r As New SubtitleChoice With {.BurnIn = If(cbBurn.Enabled, SelectedValue(cbBurn, -1), -1), .External = _job.ExternalSubs}
             For Each it As ListViewItem In lvTracks.Items
                 If it.Checked Then r.Keep.Add(DirectCast(it.Tag, StreamInfo).Index)
             Next
@@ -196,7 +257,11 @@ Namespace UI
             lblCues.Text = s.Describe() & " — " & Loc.L("subs.loading")
             Try
                 Dim cues As List(Of SubtitleCue)
-                If s.IsImageSubtitle Then
+                If s.IsExternal Then
+                    Dim f = PreparedExternal(s)
+                    Dim r = Await FfmpegRunner.CaptureAsync(AppState.Tools.FfmpegPath, New List(Of String) From {"-hide_banner", "-nostdin", "-loglevel", "error", "-i", f, "-c:s", "srt", "-f", "srt", "-"}, ct, 120000)
+                    cues = SubtitleTracks.ParseSrt(r.StdOut)
+                ElseIf s.IsImageSubtitle Then
                     Dim r = Await FfmpegRunner.CaptureAsync(AppState.Tools.FfprobePath, SubtitleTracks.PacketTimesArgs(info, s), ct, 120000)
                     cues = SubtitleTracks.ParsePacketTimes(r.StdOut)
                 Else
@@ -224,7 +289,9 @@ Namespace UI
             If s Is Nothing OrElse info Is Nothing Then Return
             Try
                 Dim burnFile = ""
-                If Not s.IsImageSubtitle Then
+                If s.IsExternal Then
+                    burnFile = PreparedExternal(s)
+                ElseIf Not s.IsImageSubtitle Then
                     Dim key = info.Path & "|" & s.Index.ToString()
                     If Not _burnFiles.TryGetValue(key, burnFile) Then
                         Directory.CreateDirectory(AppPaths.TempDir)
@@ -247,9 +314,22 @@ Namespace UI
             End Try
         End Sub
 
+        ''' <summary>Αντίγραφο UTF-8 του εξωτερικού αρχείου (μία φορά ανά αρχείο) για προβολή.</summary>
+        Private Function PreparedExternal(s As StreamInfo) As String
+            Dim x = _job.ExternalSubs(s.Index - SubtitleChoice.ExternalBase)
+            Dim key = "ext|" & x.Path
+            Dim f As String = Nothing
+            If Not _burnFiles.TryGetValue(key, f) OrElse Not File.Exists(f) Then
+                f = SubtitleUtil.PrepareForFfmpeg(x.Path, AppPaths.TempDir)
+                _burnFiles(key) = f
+            End If
+            Return f
+        End Function
+
         Protected Overrides Sub Dispose(disposing As Boolean)
             If disposing Then
                 _cts?.Cancel()
+
                 For Each f In _burnFiles.Values
                     Try
                         File.Delete(f)
@@ -271,6 +351,12 @@ Namespace UI
                 Return pic.Image IsNot Nothing
             End Get
         End Property
+        Friend Sub AddExternalForTest(files As String())
+            AddExternal(files)
+        End Sub
+        Friend Sub SelectTrackForTest(i As Integer)
+            lvTracks.Items(i).Selected = True
+        End Sub
         Friend Sub SetForTest(keepFirst As Boolean, burnStream As Integer)
             lvTracks.Items(0).Checked = keepFirst
             SelectValue(cbBurn, burnStream)

@@ -21,6 +21,14 @@ Namespace UI
         Public Event Changing As EventHandler(Of String)
         Public Event Changed As EventHandler
         Public Event AutoCropRequested As EventHandler(Of TimelineClip)
+        ''' <summary>Διαλέχτηκε υπότιτλος μέσα σε βίντεο του έργου (ο Editor τον διαβάζει και τον «δένει» στα κλιπ).</summary>
+        Public Event InternalSubtitleRequested As EventHandler(Of SubtitleSourceArgs)
+
+        Public Class SubtitleSourceArgs
+            Inherits EventArgs
+            Public Property Path As String = ""
+            Public Property Stream As Integer
+        End Class
 
         Public Sub New()
             AutoScroll = True
@@ -184,30 +192,58 @@ Namespace UI
                                                                    End Sub)
             Section(Loc.L("ins.format"), (Loc.L("ins.size"), size), (Loc.L("ins.fps"), fps))
 
-            ' Υπότιτλοι
-            Dim txt As New TextBox With {.Width = FieldWidth(70), .ReadOnly = True, .Text = Path.GetFileName(_project.SubtitlePath), .Margin = New Padding(0, 5, 3, 3),
-                                         .PlaceholderText = Loc.L("ins.subs.none")}
-            tip.SetToolTip(txt, _project.SubtitlePath)
+            ' Υπότιτλοι: εξωτερικό αρχείο ή υπότιτλος μέσα σε βίντεο του έργου (ακολουθεί κοψίματα/μετακινήσεις).
+            Dim src = Combo(FieldWidth(40))
+            src.Items.Add(New Item(Of String)(Loc.L("ins.subs.none"), ""))
+            If _project.SubtitlePath <> "" AndAlso _project.SubtitleFromPath = "" Then
+                src.Items.Add(New Item(Of String)(Loc.L("ins.subs.filesel", Path.GetFileName(_project.SubtitlePath)), "file"))
+            End If
+            Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            For Each c In _project.TracksOf(TrackKind.Video).SelectMany(Function(t) t.Clips)
+                If c.Info Is Nothing OrElse Not seen.Add(c.SourcePath) Then Continue For
+                For Each st In c.Info.Subtitles.Where(Function(x) Not x.IsImageSubtitle)
+                    src.Items.Add(New Item(Of String)(Path.GetFileName(c.SourcePath) & " · " & st.Describe(), "int|" & st.Index.ToString() & "|" & c.SourcePath))
+                Next
+            Next
+            Dim curKey = If(_project.SubtitleFromPath <> "", "int|" & _project.SubtitleFromStream.ToString() & "|" & _project.SubtitleFromPath, If(_project.SubtitlePath <> "", "file", ""))
+            SelectValue(src, curKey)
+            If src.SelectedIndex < 0 Then src.SelectedIndex = 0
+            tip.SetToolTip(src, Loc.L("ins.subs.src.tip"))
+            AddHandler src.SelectedIndexChanged, Sub()
+                                                     Dim v = SelectedValue(src, "")
+                                                     If v = "" Then
+                                                         Change("subs", Sub()
+                                                                            _project.SubtitlePath = ""
+                                                                            _project.SubtitleFromPath = ""
+                                                                            _project.SubtitleFromStream = -1
+                                                                        End Sub)
+                                                         Rebuild()
+                                                     ElseIf v.StartsWith("int|", StringComparison.Ordinal) Then
+                                                         Dim parts = v.Split("|"c, 3)
+                                                         RaiseEvent InternalSubtitleRequested(Me, New SubtitleSourceArgs With {.Path = parts(2), .Stream = Integer.Parse(parts(1))})
+                                                     End If
+                                                 End Sub
             Dim browse = IconBtn(Icons.OpenFile, Loc.L("ins.subs.browse"), Sub()
                                                                                Using dlg As New OpenFileDialog With {.Filter = Loc.L("filter.subs")}
                                                                                    If dlg.ShowDialog(FindForm()) = DialogResult.OK Then
-                                                                                       Change("subs", Sub() _project.SubtitlePath = dlg.FileName)
+                                                                                       Change("subs", Sub()
+                                                                                                          _project.SubtitlePath = dlg.FileName
+                                                                                                          _project.SubtitleFromPath = ""
+                                                                                                          _project.SubtitleFromStream = -1
+                                                                                                      End Sub)
                                                                                        Rebuild()
                                                                                    End If
                                                                                End Using
                                                                            End Sub, tip, 14)
-            Dim clear = IconBtn(Icons.Cancel, Loc.L("ed.tip.clear"), Sub()
-                                                                        Change("subs", Sub() _project.SubtitlePath = "")
-                                                                        Rebuild()
-                                                                    End Sub, tip, 12)
             Dim burn As New RadioButton With {.Text = Loc.L("ed.subs.burn"), .AutoSize = True, .Checked = _project.BurnSubtitles}
             Dim soft As New RadioButton With {.Text = Loc.L("ed.subs.soft"), .AutoSize = True, .Checked = Not _project.BurnSubtitles}
             AddHandler burn.CheckedChanged, Sub() Change("burn", Sub() _project.BurnSubtitles = burn.Checked)
             Dim radios As New FlowLayoutPanel With {.FlowDirection = FlowDirection.TopDown, .AutoSize = True, .WrapContents = False}
             radios.Controls.AddRange({burn, soft})
-            Dim fileRow = Flow(txt, browse, clear)
+            Dim fileRow = Flow(src, browse)
             fileRow.WrapContents = False
-            Section(Loc.L("ed.g.subs"), (Loc.L("ins.subs.file"), fileRow), (Nothing, radios))
+            Dim hint = Info(Loc.L(If(_project.SubtitleFromPath <> "", "ins.subs.linked", "ins.subs.hint")))
+            Section(Loc.L("ed.g.subs"), (Loc.L("ins.subs.file"), fileRow), (Nothing, radios), (Nothing, hint))
 
             ' Εύρος εξαγωγής
             Dim rangeText = If(_project.HasRange, TimeUtil.ToDisplay(_project.RangeIn) & "  –  " & TimeUtil.ToDisplay(_project.RangeOut), Loc.L("ins.range.none"))

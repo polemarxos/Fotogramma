@@ -232,3 +232,86 @@ Public Class AudioChoiceTests
         Assert.Equal({1, 2}, AudioChoice.MapTo(src, c, dst).Keep.ToArray())
     End Sub
 End Class
+
+Public Class ExternalSubtitleTests
+    Implements IClassFixture(Of FfmpegFixture)
+
+    Private ReadOnly F As FfmpegFixture
+
+    Public Sub New(f As FfmpegFixture)
+        Me.F = f
+    End Sub
+
+    <Fact>
+    Public Sub LanguageFromNames()
+        Assert.Equal("ell", SubtitleChoice.LanguageFromFileName("C:\v\Ταινία.el.srt", "Ταινία"))
+        Assert.Equal("eng", SubtitleChoice.LanguageFromFileName("C:\v\Movie.eng.forced.srt", "Movie"))
+        Assert.Equal("", SubtitleChoice.LanguageFromFileName("C:\v\Movie.srt", "Movie"))
+    End Sub
+
+    <Fact>
+    Public Sub FindsSidecarFiles()
+        Dim d = Path.Combine(Path.GetTempPath(), "fg_side_" & Guid.NewGuid().ToString("N").Substring(0, 6))
+        Directory.CreateDirectory(d)
+        Try
+            For Each n In {"Movie.mkv", "Movie.srt", "Movie.el.srt", "Movie 2.srt", "Other.srt", "Movie.txt"}
+                File.WriteAllText(Path.Combine(d, n), "x")
+            Next
+            Dim found = SubtitleChoice.FindSidecars(Path.Combine(d, "Movie.mkv"))
+            Assert.Equal({"Movie.el.srt", "Movie.srt"}, found.Select(Function(x) Path.GetFileName(x.Path)).OrderBy(Function(x) x).ToArray())
+            Assert.Equal("ell", found.First(Function(x) x.Path.EndsWith(".el.srt")).Language)
+        Finally
+            Directory.Delete(d, True)
+        End Try
+    End Sub
+
+    ''' <summary>Υπότιτλοι μέσα σε βίντεο, πάνω στη γραμμή χρόνου: ακολουθούν κόψιμο, μετακίνηση και ταχύτητα.</summary>
+    <Fact>
+    Public Sub MapsCuesOntoClips()
+        Dim cues As New List(Of SubtitleCue) From {
+            New SubtitleCue With {.Start = 1, .End = 3, .Raw = "A"},
+            New SubtitleCue With {.Start = 10, .End = 12, .Raw = "B" & vbLf & "line2"},
+            New SubtitleCue With {.Start = 20, .End = 22, .Raw = "C"}}
+        ' Κομμάτι 1: 0–5 της πηγής στη θέση 0. Κομμάτι 2: 9–15 στη θέση 5, διπλή ταχύτητα. Το C (20″) κόπηκε.
+        Dim clips As New List(Of TimelineClip) From {
+            New TimelineClip With {.Kind = TrackKind.Video, .SourceIn = 0, .SourceOut = 5, .Start = 0},
+            New TimelineClip With {.Kind = TrackKind.Video, .SourceIn = 9, .SourceOut = 15, .Start = 5, .Speed = 2}}
+        Dim srt = SubtitleTracks.MapToTimeline(cues, clips)
+        Dim back = SubtitleTracks.ParseSrt(srt)
+        Assert.Equal(2, back.Count)
+        Assert.Equal(1.0, back(0).Start, 3) : Assert.Equal(3.0, back(0).End, 3)
+        Assert.Equal(5.5, back(1).Start, 3) : Assert.Equal(6.5, back(1).End, 3)
+        Assert.Equal("B / line2", back(1).Text)
+    End Sub
+
+    ''' <summary>Εξωτερικό .srt (ελληνικά σε Windows-1253): μένει ως track με γλώσσα, ή καίγεται.</summary>
+    <Fact>
+    Public Sub ExternalSrtKeptAndBurned()
+        If Not F.Available Then Return
+        Dim vid = Path.Combine(F.Dir, "ext_src.mp4")
+        Dim r = New FfmpegRunner().RunAsync(F.Tools.FfmpegPath, New List(Of String) From {"-y", "-f", "lavfi", "-i", "color=c=0x303030:s=640x360:r=25:d=5", "-c:v", "libx264", "-preset", "ultrafast", vid}, 5, Nothing, Threading.CancellationToken.None).GetAwaiter().GetResult()
+        Assert.True(r.Success, r.ErrorText)
+        Dim srt = Path.Combine(F.Dir, "ext_src.el.srt")
+        Text.Encoding.RegisterProvider(Text.CodePagesEncodingProvider.Instance)
+        File.WriteAllBytes(srt, Text.Encoding.GetEncoding(1253).GetBytes("1" & vbCrLf & "00:00:01,000 --> 00:00:04,000" & vbCrLf & "ΓΕΙΑ ΣΟΥ ΚΟΣΜΕ" & vbCrLf & vbCrLf))
+        Dim info = F.Tools.ProbeAsync(vid, Threading.CancellationToken.None).GetAwaiter().GetResult()
+        Dim side = SubtitleChoice.FindSidecars(vid)
+        Assert.Single(side)
+        Dim c As New SubtitleChoice With {.External = side, .BurnIn = SubtitleChoice.ExternalBase}
+        c.Keep.Add(SubtitleChoice.ExternalBase)
+        c.External(0).PreparedPath = SubtitleUtil.PrepareForFfmpeg(srt, F.Dir)
+        c.BurnFile = c.External(0).PreparedPath
+        Dim outPath = Path.Combine(F.Dir, "ext_out.mp4")
+        Dim b = ConvertArgs.Build(info, BuiltInPresets.All(True)(1), outPath, New String() {}, "", c)
+        Assert.Contains("-metadata:s:s:0", b.Args)
+        Assert.Contains("language=ell", b.Args)
+        r = New FfmpegRunner().RunAsync(F.Tools.FfmpegPath, b.Args, 5, Nothing, Threading.CancellationToken.None).GetAwaiter().GetResult()
+        Assert.True(r.Success, String.Join(" ", b.Args) & vbLf & r.ErrorText)
+        Dim o = F.Tools.ProbeAsync(outPath, Threading.CancellationToken.None).GetAwaiter().GetResult()
+        Assert.Single(o.Subtitles)
+        Assert.Equal("ell", o.Subtitles(0).Language)
+        Dim txt = FfmpegRunner.CaptureAsync(F.Tools.FfmpegPath, SubtitleTracks.SrtToStdoutArgs(o, o.Subtitles(0)), Threading.CancellationToken.None).GetAwaiter().GetResult()
+        Assert.Contains("ΓΕΙΑ ΣΟΥ ΚΟΣΜΕ", txt.StdOut)
+        Assert.Contains("note.subs.burned", b.Notes)
+    End Sub
+End Class

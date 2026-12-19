@@ -225,6 +225,11 @@ Namespace Core
             Return If(s = "", "presets", s)
         End Function
 
+        Public ReadOnly SubtitleExtensions As String() = {".srt", ".ass", ".ssa", ".vtt"}
+        Public Function IsSubtitleFile(path As String) As Boolean
+            Return SubtitleExtensions.Contains(IO.Path.GetExtension(path).ToLowerInvariant())
+        End Function
+
         Public Function IsMediaFile(path As String) As Boolean
             Dim e = IO.Path.GetExtension(path).ToLowerInvariant()
             Return VideoExtensions.Contains(e) OrElse AudioExtensions.Contains(e)

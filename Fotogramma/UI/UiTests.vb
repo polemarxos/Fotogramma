@@ -180,6 +180,8 @@ Namespace UI
                         "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-map", "4", "-c:v", "libx264", "-preset", "ultrafast", "-c:s", "srt", "-c:a", "aac",
                         "-metadata:s:s:0", "language=ell", "-metadata:s:s:1", "language=eng", "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=ell", mkv},
                         Threading.CancellationToken.None).GetAwaiter().GetResult()
+                ' Εξωτερικός υπότιτλος δίπλα στο βίντεο (μπαίνει αυτόματα)
+                File.WriteAllText(Path.Combine(dir, "subs_test.fr.srt"), "1" & vbLf & "00:00:02,000 --> 00:00:05,000" & vbLf & "BONJOUR" & vbLf & vbLf)
                 f.SelectTab(False)
                 Dim b = f.BatchForTest
                 b.AddPathsForTest({mkv})
@@ -192,6 +194,9 @@ Namespace UI
                 Dim cell = b.SubsCellForTest(job)
                 _log.Add(If(job.Info IsNot Nothing AndAlso job.Info.Subtitles.Count = 2 AndAlso cell <> "", "PASS", "FAIL") & " batch subtitles column: " & cell)
                 If job.Info Is Nothing OrElse job.Info.Subtitles.Count <> 2 Then _fails += 1 : Return
+                Dim okSide = job.ExternalSubs.Count = 1 AndAlso job.ExternalSubs(0).Language = "fra" AndAlso job.AllSubs().Count = 3
+                _log.Add(If(okSide, "PASS", "FAIL") & " sidecar subtitle detected: " & job.ExternalSubs.Count & " · " & String.Join(",", job.ExternalSubs.Select(Function(x) x.Language)))
+                If Not okSide Then _fails += 1
                 ScreenShot(f, dir, "uitest_batch_subs")
                 ' Καρτέλα «Υπότιτλοι» στις ρυθμίσεις μετατροπής
                 b.SelectJobForTest(job)
@@ -209,6 +214,14 @@ Namespace UI
                 Pump(f)
                 _log.Add("    subs cell after change: " & b.SubsCellForTest(job))
                 ScreenShot(f, dir, "uitest_batch_subs_tab")
+                ' Ατάκες του εξωτερικού αρχείου
+                sp.SelectTrackForTest(2)
+                sw.Restart()
+                While sp.CueCountForTest <> 1 AndAlso sw.Elapsed.TotalSeconds < 20
+                    Application.DoEvents() : Thread.Sleep(50)
+                End While
+                _log.Add(If(sp.CueCountForTest = 1, "PASS", "FAIL") & " external subtitle lines: " & sp.CueCountForTest)
+                If sp.CueCountForTest <> 1 Then _fails += 1
                 ' Καρτέλα «Ήχος»
                 b.ShowSettingsTab(2)
                 Pump(f)

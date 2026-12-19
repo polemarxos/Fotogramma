@@ -15,16 +15,83 @@ Namespace Core
     ''' Επιλογή υποτίτλων για ένα αρχείο της μαζικής μετατροπής (αντί του κανόνα του preset):
     ''' ποιοι μένουν ως κανονικοί υπότιτλοι και ποιος (αν υπάρχει) «καίγεται» μέσα στην εικόνα.
     ''' </summary>
+    ''' <summary>Εξωτερικό αρχείο υποτίτλων (.srt/.ass/.vtt) που προστέθηκε σε αρχείο της μαζικής μετατροπής.</summary>
+    Public Class ExternalSubtitle
+        Public Property Path As String = ""
+        ''' <summary>Γλώσσα (ISO 639-2, π.χ. "ell") από το όνομα του αρχείου (ταινία.el.srt) ή κενό.</summary>
+        Public Property Language As String = ""
+        ''' <summary>Αντίγραφο UTF-8 για το ffmpeg (φτιάχνεται πριν τη μετατροπή).</summary>
+        Public Property PreparedPath As String = ""
+    End Class
+
     Public Class SubtitleChoice
-        ''' <summary>Δείκτες ροών (stream index) των υποτίτλων που μένουν.</summary>
+        ''' <summary>Αναγνωριστικά των εξωτερικών υποτίτλων στο Keep/BurnIn: ExternalBase + θέση στη λίστα External.</summary>
+        Public Const ExternalBase As Integer = 1000
+
+        ''' <summary>Δείκτες ροών (stream index) των υποτίτλων που μένουν (και ExternalBase+i για τα εξωτερικά).</summary>
         Public Property Keep As New List(Of Integer)
+        ''' <summary>Εξωτερικά αρχεία υποτίτλων του αρχείου.</summary>
+        Public Property External As New List(Of ExternalSubtitle)
+
         ''' <summary>Δείκτης ροής του υπότιτλου που καίγεται, -1 = κανένας.</summary>
         Public Property BurnIn As Integer = -1
         ''' <summary>Υπότιτλος-κείμενο που καίγεται: εξαγμένος σε προσωρινό αρχείο (.ass/.srt) πριν τη μετατροπή.</summary>
         Public Property BurnFile As String = ""
 
         Public Function Clone() As SubtitleChoice
-            Return New SubtitleChoice With {.Keep = New List(Of Integer)(Keep), .BurnIn = BurnIn, .BurnFile = BurnFile}
+            Return New SubtitleChoice With {.Keep = New List(Of Integer)(Keep), .BurnIn = BurnIn, .BurnFile = BurnFile,
+                                            .External = External.Select(Function(x) New ExternalSubtitle With {.Path = x.Path, .Language = x.Language, .PreparedPath = x.PreparedPath}).ToList()}
+        End Function
+
+        ''' <summary>Το εξωτερικό αρχείο για ένα αναγνωριστικό (ExternalBase+i), ή Nothing.</summary>
+        Public Function ExternalFor(id As Integer) As ExternalSubtitle
+            Dim i = id - ExternalBase
+            Return If(i >= 0 AndAlso i < External.Count, External(i), Nothing)
+        End Function
+
+        ''' <summary>«Ροή» για εξωτερικό αρχείο, ώστε το UI και η μετατροπή να το χειρίζονται όπως τα ενσωματωμένα.</summary>
+        Public Function ExternalStream(i As Integer) As StreamInfo
+            Dim x = External(i)
+            Dim ext = IO.Path.GetExtension(x.Path).ToLowerInvariant()
+            Return New StreamInfo With {.Index = ExternalBase + i, .Kind = "subtitle", .Language = x.Language, .Title = IO.Path.GetFileName(x.Path),
+                                        .Codec = If(ext = ".ass" OrElse ext = ".ssa", "ass", If(ext = ".vtt", "webvtt", "subrip")), .KindIndex = i, .IsExternal = True}
+        End Function
+
+        ''' <summary>Αρχεία υποτίτλων δίπλα στο βίντεο με το ίδιο όνομα: ταινία.srt, ταινία.el.srt, ταινία.eng.forced.srt…</summary>
+        Public Shared Function FindSidecars(videoPath As String) As List(Of ExternalSubtitle)
+            Dim list As New List(Of ExternalSubtitle)
+            Try
+                Dim dir = IO.Path.GetDirectoryName(videoPath)
+                Dim stem = IO.Path.GetFileNameWithoutExtension(videoPath)
+                If String.IsNullOrEmpty(dir) OrElse Not IO.Directory.Exists(dir) Then Return list
+                For Each f In IO.Directory.EnumerateFiles(dir).OrderBy(Function(x) x, StringComparer.OrdinalIgnoreCase)
+                    If Not OutputNaming.IsSubtitleFile(f) Then Continue For
+                    Dim name = IO.Path.GetFileNameWithoutExtension(f)
+                    If Not (name.Equals(stem, StringComparison.OrdinalIgnoreCase) OrElse name.StartsWith(stem & ".", StringComparison.OrdinalIgnoreCase)) Then Continue For
+                    list.Add(New ExternalSubtitle With {.Path = f, .Language = LanguageFromFileName(f, stem)})
+                Next
+            Catch
+            End Try
+            Return list
+        End Function
+
+        ''' <summary>"ταινία.el.srt" → "ell", "ταινία.eng.forced.srt" → "eng"· αλλιώς "".</summary>
+        Public Shared Function LanguageFromFileName(path As String, Optional stem As String = "") As String
+            Dim name = IO.Path.GetFileNameWithoutExtension(path)
+            If stem <> "" AndAlso name.StartsWith(stem, StringComparison.OrdinalIgnoreCase) Then name = name.Substring(stem.Length)
+            For Each part In name.Split({"."c, "_"c, "-"c, " "c}, StringSplitOptions.RemoveEmptyEntries).Reverse()
+                Dim t = part.Trim().ToLowerInvariant()
+                If t.Length <> 2 AndAlso t.Length <> 3 Then Continue For
+                Try
+                    Dim ci = CultureInfo.GetCultures(CultureTypes.NeutralCultures).
+                             FirstOrDefault(Function(c) c.Name.Length = 2 AndAlso (c.TwoLetterISOLanguageName = t OrElse c.ThreeLetterISOLanguageName = t))
+                    If ci IsNot Nothing Then Return ci.ThreeLetterISOLanguageName
+                Catch
+                End Try
+                If t.Length = 3 AndAlso StreamInfo.LanguageName(t) <> "" Then Return t
+            Next
+            Return ""
+
         End Function
 
         ''' <summary>Η προεπιλογή του preset για ένα αρχείο (κανένας / πρώτος / όλοι, χωρίς κάψιμο).</summary>
@@ -131,6 +198,17 @@ Namespace Core
             Dim a = r.Args
             a.AddRange(CommonPrefix())
             a.AddRange({"-i", info.Path})
+            ' Εξωτερικοί υπότιτλοι που μένουν ως track: επιπλέον είσοδοι (1, 2, …).
+            Dim extInputs As New List(Of (Input As Integer, [Sub] As StreamInfo))
+            If subs IsNot Nothing AndAlso Not p.IsAudioOnly AndAlso info.HasVideo Then
+                For i = 0 To subs.External.Count - 1
+                    If Not subs.Keep.Contains(SubtitleChoice.ExternalBase + i) Then Continue For
+                    Dim x = subs.External(i)
+                    a.AddRange({"-i", If(x.PreparedPath <> "", x.PreparedPath, x.Path)})
+                    extInputs.Add((extInputs.Count + 1, subs.ExternalStream(i)))
+                Next
+            End If
+
 
             Dim container = p.Container.ToLowerInvariant()
             Dim isMp4Like = container = "mp4" OrElse container = "mov" OrElse container = "m4a"
@@ -139,6 +217,7 @@ Namespace Core
             ' --- υπότιτλοι: ποιοι μένουν, ποιος καίγεται ---
             If subs Is Nothing Then subs = SubtitleChoice.FromPreset(info, p)
             Dim burn = If(subs.BurnIn >= 0 AndAlso Not audioOnly, info.Streams.FirstOrDefault(Function(x) x.Index = subs.BurnIn AndAlso x.Kind = "subtitle"), Nothing)
+            If burn Is Nothing AndAlso Not audioOnly AndAlso subs.ExternalFor(subs.BurnIn) IsNot Nothing Then burn = subs.ExternalStream(subs.BurnIn - SubtitleChoice.ExternalBase)
             If burn IsNot Nothing AndAlso p.VideoCodec = VideoCodecKind.Copy Then
                 r.Notes.Add("note.subs.burn.copy")
                 burn = Nothing
@@ -167,7 +246,9 @@ Namespace Core
                 a.AddRange({"-map", "0:" & s.Index.ToString(CultureInfo.InvariantCulture)})
             Next
             Dim subCodec = ""
+            Dim subLang As New List(Of (String, String))
             Dim keep = If(audioOnly, New List(Of StreamInfo)(), info.Subtitles.Where(Function(x) subs.Keep.Contains(x.Index)).ToList())
+            keep.AddRange(extInputs.Select(Function(x) x.Sub))
             If keep.Count > 0 Then
                 If container = "mkv" Then
                     subCodec = "copy"
@@ -182,9 +263,18 @@ Namespace Core
                         keep.Clear()
                     End If
                 End If
+                Dim outN = 0
                 For Each sItem In keep
-                    a.AddRange({"-map", "0:" & sItem.Index.ToString(CultureInfo.InvariantCulture)})
+                    If sItem.IsExternal Then
+                        Dim inp = extInputs.First(Function(x) x.Sub.Index = sItem.Index).Input
+                        a.AddRange({"-map", inp.ToString(CultureInfo.InvariantCulture) & ":0"})
+                        If sItem.Language <> "" Then subLang.Add(("-metadata:s:s:" & outN.ToString(CultureInfo.InvariantCulture), "language=" & sItem.Language))
+                    Else
+                        a.AddRange({"-map", "0:" & sItem.Index.ToString(CultureInfo.InvariantCulture)})
+                    End If
+                    outN += 1
                 Next
+
             End If
 
             ' --- βίντεο ---
@@ -252,6 +342,9 @@ Namespace Core
 
             ' --- υπότιτλοι ---
             If subCodec <> "" Then a.AddRange({"-c:s", subCodec}) Else a.Add("-sn")
+            For Each m In subLang
+                a.AddRange({m.Item1, m.Item2})
+            Next
 
             a.AddRange({"-map_chapters", If(p.KeepChapters AndAlso Not audioOnly, "0", "-1")})
             a.AddRange({"-map_metadata", If(p.KeepMetadata, "0", "-1")})

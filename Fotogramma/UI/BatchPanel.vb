@@ -30,6 +30,32 @@ Namespace UI
         Public Property Subs As SubtitleChoice
         ''' <summary>Επιλογή καναλιών ήχου του χρήστη· Nothing = ο κανόνας του preset.</summary>
         Public Property Audio As AudioChoice
+        ''' <summary>Εξωτερικά αρχεία υποτίτλων (αυτόματα δίπλα στο βίντεο, ή που πρόσθεσε ο χρήστης).</summary>
+        Public Property ExternalSubs As New List(Of ExternalSubtitle)
+
+        ''' <summary>Η επιλογή υποτίτλων που ισχύει: του χρήστη, ή του preset + όλα τα εξωτερικά αρχεία.</summary>
+        Public Function EffectiveSubs(p As Preset) As SubtitleChoice
+            If Subs IsNot Nothing Then
+                Subs.External = ExternalSubs
+                Return Subs
+            End If
+            Dim c = If(Info IsNot Nothing AndAlso p IsNot Nothing, SubtitleChoice.FromPreset(Info, p), New SubtitleChoice())
+            c.External = ExternalSubs
+            For i = 0 To ExternalSubs.Count - 1
+                c.Keep.Add(SubtitleChoice.ExternalBase + i)
+            Next
+            Return c
+        End Function
+
+        ''' <summary>Ενσωματωμένοι + εξωτερικοί υπότιτλοι (τα εξωτερικά με Index = ExternalBase + i).</summary>
+        Public Function AllSubs() As List(Of StreamInfo)
+            Dim list = If(Info Is Nothing, New List(Of StreamInfo)(), Info.Subtitles)
+            Dim c As New SubtitleChoice With {.External = ExternalSubs}
+            For i = 0 To ExternalSubs.Count - 1
+                list.Add(c.ExternalStream(i))
+            Next
+            Return list
+        End Function
     End Class
 
     ''' <summary>Καρτέλα μαζικής μετατροπής.</summary>
@@ -689,6 +715,11 @@ Namespace UI
             If Not AppState.Tools.IsAvailable Then Return
             Try
                 job.Info = Await AppState.Tools.ProbeAsync(job.Path, CancellationToken.None)
+                ' Υπότιτλοι δίπλα στο βίντεο με το ίδιο όνομα (ταινία.srt, ταινία.el.srt): μπαίνουν αυτόματα.
+                If job.ExternalSubs.Count = 0 AndAlso job.Info.HasVideo Then
+                    job.ExternalSubs.AddRange(SubtitleChoice.FindSidecars(job.Path))
+                    If job.ExternalSubs.Count > 0 Then AppLog.Write("sidecar subtitles: " & String.Join(", ", job.ExternalSubs.Select(Function(x) Path.GetFileName(x.Path))))
+                End If
                 If job.Item.ListView Is Nothing Then Return
                 job.Item.SubItems(1).Text = TimeUtil.ToDisplay(job.Info.Duration, False)
                 job.Item.SubItems(SubsCol).Text = SubsCellText(job)
@@ -799,7 +830,7 @@ Namespace UI
                 Return
             End If
             Dim color = Theme.Fore
-            If (e.ColumnIndex = SubsCol AndAlso job?.Info IsNot Nothing AndAlso job.Info.Subtitles.Count > 0) OrElse
+            If (e.ColumnIndex = SubsCol AndAlso job?.Info IsNot Nothing AndAlso job.Info.HasVideo) OrElse
                (e.ColumnIndex = AudioCol AndAlso job?.Info IsNot Nothing AndAlso job.Info.AudioStreams.Count > 1) Then color = Theme.Highlight   ' πατιέται
             If e.ColumnIndex = 3 AndAlso job IsNot Nothing Then
                 Select Case job.Status
@@ -820,10 +851,9 @@ Namespace UI
         ''' <summary>Τι δείχνει η στήλη «Υπότιτλοι»: «2 από 3 · κάψιμο: ell», ή «—» αν το αρχείο δεν έχει.</summary>
         Private Function SubsCellText(job As BatchJob) As String
             If job.Info Is Nothing Then Return ""
-            Dim subs = job.Info.Subtitles
+            Dim subs = job.AllSubs()
             If subs.Count = 0 Then Return Loc.L("subs.none")
-            Dim p = TryCast(cbPreset.SelectedItem, Preset)
-            Dim c = If(job.Subs, If(p IsNot Nothing, SubtitleChoice.FromPreset(job.Info, p), New SubtitleChoice()))
+            Dim c = job.EffectiveSubs(TryCast(cbPreset.SelectedItem, Preset))
             Dim kept = subs.Where(Function(x) c.Keep.Contains(x.Index)).Select(Function(x) If(x.Language <> "" AndAlso x.Language <> "und", x.Language, "#" & (x.KindIndex + 1).ToString())).ToList()
             Dim t = Loc.L("subs.cell", kept.Count, subs.Count) & If(kept.Count > 0, " (" & String.Join(", ", kept) & ")", "")
             Dim b = subs.FirstOrDefault(Function(x) x.Index = c.BurnIn)
@@ -887,7 +917,7 @@ Namespace UI
 
         Private Sub UpdateTabTitles(job As BatchJob)
             If btnTabSubs Is Nothing Then Return
-            Dim ns = If(job?.Info Is Nothing, -1, job.Info.Subtitles.Count)
+            Dim ns = If(job?.Info Is Nothing, -1, job.AllSubs().Count)
             Dim na = If(job?.Info Is Nothing, -1, job.Info.AudioStreams.Count)
             btnTabSubs.Text = Loc.L("batch.tab.subs") & If(ns >= 0, " (" & ns & ")", "")
             btnTabAudio.Text = Loc.L("batch.tab.audio") & If(na >= 0, " (" & na & ")", "")
@@ -899,12 +929,24 @@ Namespace UI
         End Sub
 
         Private Async Sub ApplySubsToAll(job As BatchJob)
-            If job?.Info Is Nothing OrElse job.Subs Is Nothing Then Return
+            If job?.Info Is Nothing Then Return
+            job.Subs = job.EffectiveSubs(TryCast(cbPreset.SelectedItem, Preset))
             Dim n = 0
             For Each o In _jobs.Where(Function(j) j IsNot job AndAlso j.Status <> JobStatus.Running AndAlso j.Status <> JobStatus.Analyzing).ToList()
                 Try
                     If o.Info Is Nothing Then o.Info = Await AppState.Tools.ProbeAsync(o.Path, CancellationToken.None)
                     o.Subs = SubtitleChoice.MapTo(job.Info, job.Subs, o.Info)
+                    ' Εξωτερικά αρχεία: ίδια γλώσσα στο άλλο αρχείο (τα δικά του εξωτερικά).
+                    For k = 0 To o.ExternalSubs.Count - 1
+                        Dim lang = o.ExternalSubs(k).Language
+                        Dim id = SubtitleChoice.ExternalBase + k
+                        For i2 = 0 To job.ExternalSubs.Count - 1
+                            If job.ExternalSubs(i2).Language <> lang Then Continue For
+                            If job.Subs.Keep.Contains(SubtitleChoice.ExternalBase + i2) AndAlso Not o.Subs.Keep.Contains(id) Then o.Subs.Keep.Add(id)
+                            If job.Subs.BurnIn = SubtitleChoice.ExternalBase + i2 AndAlso o.Subs.BurnIn < 0 Then o.Subs.BurnIn = id
+                        Next
+                    Next
+                    o.Subs.External = o.ExternalSubs
                     n += 1
                 Catch
                 End Try
@@ -941,12 +983,29 @@ Namespace UI
         End Function
 
         ''' <summary>Πριν τη μετατροπή: εξαγωγή του υπότιτλου-κειμένου που θα καεί σε προσωρινό αρχείο.</summary>
-        Private Async Function PrepareSubsAsync(job As BatchJob, ct As CancellationToken) As Task(Of SubtitleChoice)
-            If job.Subs Is Nothing Then Return Nothing
-            Dim c = job.Subs.Clone()
+        Private Async Function PrepareSubsAsync(job As BatchJob, p As Preset, ct As CancellationToken) As Task(Of SubtitleChoice)
+            If job.Subs Is Nothing AndAlso job.ExternalSubs.Count = 0 Then Return Nothing
+            Dim c = job.EffectiveSubs(p).Clone()
+            Directory.CreateDirectory(AppPaths.TempDir)
+            ' Εξωτερικά αρχεία: αντίγραφο UTF-8 (π.χ. ελληνικά .srt σε Windows-1253) με απλό όνομα για το ffmpeg.
+            For i = 0 To c.External.Count - 1
+                Dim id = SubtitleChoice.ExternalBase + i
+                If Not c.Keep.Contains(id) AndAlso c.BurnIn <> id Then Continue For
+                Try
+                    c.External(i).PreparedPath = SubtitleUtil.PrepareForFfmpeg(c.External(i).Path, AppPaths.TempDir)
+                Catch ex As Exception
+                    AppLog.Write(ex, "external subtitle " & c.External(i).Path)
+                    c.Keep.Remove(id)
+                    If c.BurnIn = id Then c.BurnIn = -1
+                End Try
+            Next
+            Dim ext = c.ExternalFor(c.BurnIn)
+            If ext IsNot Nothing Then
+                c.BurnFile = ext.PreparedPath
+                Return c
+            End If
             Dim s = job.Info.Subtitles.FirstOrDefault(Function(x) x.Index = c.BurnIn)
             If s Is Nothing OrElse s.IsImageSubtitle Then Return c
-            Directory.CreateDirectory(AppPaths.TempDir)
             c.BurnFile = Path.Combine(AppPaths.TempDir, "burn_" & Guid.NewGuid().ToString("N").Substring(0, 10) & SubtitleTracks.ExtractExtension(s))
             Dim r = Await FfmpegRunner.CaptureAsync(AppState.Tools.FfmpegPath, SubtitleTracks.ExtractArgs(job.Info, s, c.BurnFile), ct, 300000)
             If r.ExitCode <> 0 OrElse Not File.Exists(c.BurnFile) Then
@@ -955,6 +1014,16 @@ Namespace UI
             End If
             Return c
         End Function
+
+        Private Shared Sub CleanupSubs(c As SubtitleChoice)
+            If c Is Nothing Then Return
+            For Each f In c.External.Select(Function(x) x.PreparedPath).Concat({c.BurnFile}).Where(Function(x) x <> "").Distinct()
+                Try
+                    If f.StartsWith(AppPaths.TempDir, StringComparison.OrdinalIgnoreCase) Then File.Delete(f)
+                Catch
+                End Try
+            Next
+        End Sub
 
         ' ---------------- Εκτέλεση ----------------
 
@@ -1121,7 +1190,7 @@ Namespace UI
                     job.OutputPath = OutputNaming.UniquePath(job.Path, outDir, AppState.Settings.OutputSuffix, ext, reserved)
                     reserved.Add(job.OutputPath)
                 End SyncLock
-                Dim subs = Await PrepareSubsAsync(job, ct)
+                Dim subs = Await PrepareSubsAsync(job, p, ct)
                 Dim build = ConvertArgs.Build(job.Info, p, job.OutputPath, AppState.AvailableEncoders, crop, subs, job.Audio)
                 job.Notes.AddRange(build.Notes)
                 job.Status = JobStatus.Running
@@ -1149,7 +1218,7 @@ Namespace UI
                     RefreshJob(job)
                     result = Await RunFfmpegAsync(job, build.Args, ct)
                 End If
-                If subs IsNot Nothing AndAlso subs.BurnFile <> "" Then TryDelete(subs.BurnFile)
+                CleanupSubs(subs)
                 If result.Cancelled Then
                     job.Status = JobStatus.Cancelled
                     TryDelete(job.OutputPath)

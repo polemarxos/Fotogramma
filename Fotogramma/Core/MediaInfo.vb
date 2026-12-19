@@ -14,6 +14,8 @@ Namespace Core
         Public Property Title As String = ""
         Public Property IsDefault As Boolean
         Public Property IsForced As Boolean
+        ''' <summary>Εξωτερικό αρχείο υποτίτλων (όχι ροή μέσα στο βίντεο).</summary>
+        Public Property IsExternal As Boolean
         ''' <summary>Αύξων αριθμός μέσα στο ίδιο είδος (0:s:N για υπότιτλους).</summary>
         Public Property KindIndex As Integer
 

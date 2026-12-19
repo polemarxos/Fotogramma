@@ -180,6 +180,12 @@ Namespace Core
         Public Property Tracks As New List(Of Track)
         Public Property SubtitlePath As String = ""
         Public Property BurnSubtitles As Boolean = True
+        ''' <summary>
+        ''' Υπότιτλοι από ροή μέσα σε βίντεο του έργου (αντί για εξωτερικό αρχείο): το βίντεο και ο δείκτης της ροής.
+        ''' Το SubtitlePath τότε δείχνει σε αρχείο που ξαναφτιάχνεται σε κάθε αλλαγή, ώστε να ακολουθεί τα κλιπ.
+        ''' </summary>
+        Public Property SubtitleFromPath As String = ""
+        Public Property SubtitleFromStream As Integer = -1
         ''' <summary>Εύρος εξαγωγής (0/0 = όλο).</summary>
         Public Property RangeIn As Double
         Public Property RangeOut As Double

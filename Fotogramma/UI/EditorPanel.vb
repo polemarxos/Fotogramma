@@ -345,6 +345,7 @@ Namespace UI
             AddHandler inspector.Changing, Sub(s, key) BeginEdit(key)
             AddHandler inspector.Changed, Sub() EndEdit(False)
             AddHandler inspector.AutoCropRequested, AddressOf AutoCrop
+            AddHandler inspector.InternalSubtitleRequested, Sub(s, e) UseInternalSubtitle(e.Path, e.Stream)
             AddHandler _cache.Updated, Sub()
                                            If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(Sub()
                                                                                                           timeline.Invalidate()
@@ -457,7 +458,79 @@ Namespace UI
             EndEdit(True)
         End Sub
 
+        ' ================= Υπότιτλοι από ροή βίντεο του έργου =================
+
+        Private ReadOnly _subCues As New Dictionary(Of String, List(Of SubtitleCue))(StringComparer.OrdinalIgnoreCase)
+        Private _linkedSubText As String = ""
+        Private _loadingSubs As String = ""
+
+        ''' <summary>Ο χρήστης διάλεξε υπότιτλο μέσα σε βίντεο του έργου (από τον Inspector).</summary>
+        Private Async Sub UseInternalSubtitle(path As String, streamIndex As Integer)
+            Dim key = path & "|" & streamIndex.ToString()
+            If Not _subCues.ContainsKey(key) Then
+                If Not Await LoadSubCuesAsync(path, streamIndex) Then Return
+            End If
+            BeginEdit("subs")
+            _project.SubtitleFromPath = path
+            _project.SubtitleFromStream = streamIndex
+            Directory.CreateDirectory(IO.Path.Combine(AppPaths.DataDir, "subs"))
+            _project.SubtitlePath = IO.Path.Combine(AppPaths.DataDir, "subs", "linked_" & Guid.NewGuid().ToString("N").Substring(0, 10) & ".srt")
+            _linkedSubText = ""
+            EndEdit(True)
+        End Sub
+
+        Private Async Function LoadSubCuesAsync(path As String, streamIndex As Integer) As Task(Of Boolean)
+            Dim key = path & "|" & streamIndex.ToString()
+            If _loadingSubs = key Then Return False
+            _loadingSubs = key
+            Try
+                Dim info As MediaInfo = Nothing
+                If Not _media.TryGetValue(path, info) Then info = Await AppState.Tools.ProbeAsync(path, CancellationToken.None)
+                Dim s = info.Streams.FirstOrDefault(Function(x) x.Index = streamIndex)
+                If s Is Nothing Then Return False
+                lblStatus.Text = Loc.L("subs.loading")
+                Dim r = Await FfmpegRunner.CaptureAsync(AppState.Tools.FfmpegPath, SubtitleTracks.SrtToStdoutArgs(info, s), CancellationToken.None, 300000)
+                Dim cues = SubtitleTracks.ParseSrt(r.StdOut)
+                _subCues(key) = cues
+                lblStatus.Text = Loc.L("ed.subs.loaded", cues.Count, s.Describe())
+                AppLog.Write("editor subtitles: " & IO.Path.GetFileName(path) & " #" & streamIndex & " · " & cues.Count & " lines")
+                Return True
+            Catch ex As Exception
+                AppLog.Write(ex, "editor subtitles")
+                lblStatus.Text = ex.Message
+                Return False
+            Finally
+                _loadingSubs = ""
+            End Try
+        End Function
+
+        ''' <summary>
+        ''' Ξαναγράφει το αρχείο υποτίτλων από τη ροή του βίντεο ώστε να ακολουθεί τα κλιπ (κοψίματα, μετακινήσεις, ταχύτητα).
+        ''' Γράφει μόνο όταν αλλάξει κάτι.
+        ''' </summary>
+        Private Async Sub SyncLinkedSubtitles()
+            If _project Is Nothing OrElse _project.SubtitleFromPath = "" OrElse _project.SubtitlePath = "" Then Return
+            Dim key = _project.SubtitleFromPath & "|" & _project.SubtitleFromStream.ToString()
+            If Not _subCues.ContainsKey(key) Then
+                If Not AppState.Tools.IsAvailable OrElse Not File.Exists(_project.SubtitleFromPath) Then Return
+                If Not Await LoadSubCuesAsync(_project.SubtitleFromPath, _project.SubtitleFromStream) Then Return
+            End If
+            Dim clips = _project.TracksOf(TrackKind.Video).SelectMany(Function(t) t.Clips).
+                        Where(Function(c) String.Equals(c.SourcePath, _project.SubtitleFromPath, StringComparison.OrdinalIgnoreCase)).ToList()
+            Dim text = SubtitleTracks.MapToTimeline(_subCues(key), clips)
+            If text = _linkedSubText AndAlso File.Exists(_project.SubtitlePath) Then Return
+            Try
+                Directory.CreateDirectory(IO.Path.GetDirectoryName(_project.SubtitlePath))
+                File.WriteAllText(_project.SubtitlePath, text, New System.Text.UTF8Encoding(False))
+                _linkedSubText = text
+                monitor.RequestFrame()
+            Catch ex As Exception
+                AppLog.Write(ex, "linked subtitles")
+            End Try
+        End Sub
+
         Private Sub UpdateUi()
+            SyncLinkedSubtitles()
             btnUndo.Enabled = _history.CanUndo
             btnRedo.Enabled = _history.CanRedo
             Dim sel = timeline.Selection.ToList()
