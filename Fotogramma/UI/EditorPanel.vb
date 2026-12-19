@@ -148,7 +148,7 @@ Namespace UI
             ' ===== Βιβλιοθήκη: αρχεία (μικρογραφίες) και λίστα εφέ (FX) =====
             mediaList.LargeImageList = thumbs
             ' Πυκνότερο πλέγμα μικρογραφιών (2 ανά σειρά στο συνηθισμένο πλάτος).
-            AddHandler mediaList.HandleCreated, Sub() SendMessage(mediaList.Handle, LVM_SETICONSPACING, IntPtr.Zero, New IntPtr(((ThumbH + 30) << 16) Or (ThumbW + 10)))
+            AddHandler mediaList.HandleCreated, Sub() SetTileSpacing(mediaList)
             AddHandler mediaList.ItemDrag, Sub(s, e)
                                                Dim paths = mediaList.SelectedItems.Cast(Of ListViewItem)().Select(Function(i) CStr(i.Tag)).ToArray()
                                                If paths.Length > 0 Then mediaList.DoDragDrop(New DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy)
@@ -165,7 +165,7 @@ Namespace UI
                                            End Sub
             BuildFxList()
             fxList.LargeImageList = fxThumbs
-            AddHandler fxList.HandleCreated, Sub() SendMessage(fxList.Handle, LVM_SETICONSPACING, IntPtr.Zero, New IntPtr(((ThumbH + 30) << 16) Or (ThumbW + 10)))
+            AddHandler fxList.HandleCreated, Sub() SetTileSpacing(fxList)
             AddHandler fxList.ItemDrag, Sub(s, e)
                                             Dim it = TryCast(e.Item, ListViewItem)
                                             If it?.Tag Is Nothing Then Return
@@ -1727,6 +1727,30 @@ Namespace UI
             UpdateUi()
             timeline.ZoomToFit()
         End Sub
+        ''' <summary>
+        ''' Απόσταση των πλακιδίων: μικρογραφία + ΔΥΟ γραμμές κειμένου (π.χ. «Θερμοκρασία χρώματος»), ώστε τα ονόματα
+        ''' να μην πέφτουν πάνω στην επόμενη σειρά. Υπολογίζεται από τη γραμματοσειρά (και την κλίμακα DPI).
+        ''' </summary>
+        Private Sub SetTileSpacing(lv As ListView)
+            Dim lineH = TextRenderer.MeasureText("Άγ", lv.Font).Height
+            Dim h = ThumbH + 2 * lineH + 16
+            SendMessage(lv.Handle, LVM_SETICONSPACING, IntPtr.Zero, New IntPtr((h << 16) Or (ThumbW + 12)))
+        End Sub
+
+        ''' <summary>Για τον έλεγχο του GUI: πόσα ονόματα πέφτουν πάνω σε πλακίδιο της επόμενης σειράς.</summary>
+        Friend Function FxLabelOverlaps() As Integer
+            Dim n = 0
+            For Each a As ListViewItem In fxList.Items
+                Dim la = a.GetBounds(ItemBoundsPortion.Label)
+                For Each b As ListViewItem In fxList.Items
+                    If a Is b Then Continue For
+                    Dim ib = b.GetBounds(ItemBoundsPortion.Icon)
+                    If ib.Top > la.Top AndAlso la.IntersectsWith(ib) Then n += 1
+                Next
+            Next
+            Return n
+        End Function
+
         Friend ReadOnly Property FxPreviewsReady As Boolean
             Get
                 Return _fxFrames.Count >= Effects.All.Count

@@ -28,8 +28,8 @@ Namespace UI
         Public Sub Run(dir As String)
             Directory.CreateDirectory(dir)
             MainForm.ScreenshotMode = True
-            AppState.Settings = New AppSettings With {.Language = "en", .DarkTheme = True}
-            Loc.Language = "en"
+            AppState.Settings = New AppSettings With {.Language = "el", .DarkTheme = True}   ' ελληνικά: μεγαλύτερα ονόματα
+            Loc.Language = "el"
             Theme.Dark = True
             Using f As New MainForm(Array.Empty(Of String)())
                 Dim wa = Screen.PrimaryScreen.WorkingArea
@@ -53,6 +53,12 @@ Namespace UI
                 If AppState.Tools.IsAvailable AndAlso Not ed.FxDebug().Contains("previews=" & Effects.All.Count) Then
                     _fails += 1 : _log.Add("FAIL fx previews")
                 End If
+                Dim ov = ed.FxLabelOverlaps()
+                _log.Add(If(ov = 0, "PASS", "FAIL") & " fx names do not overlap tiles (" & ov & ")")
+                If ov > 0 Then _fails += 1
+                ed.FxNodeScreenPoint("temperature")
+                Pump(f)
+                ScreenShot(f, dir, "uitest_fxnames")
                 Dim hp = ed.FxNodeScreenPoint("wipe")
                 SetCursorPos(hp.X, hp.Y)
                 For i = 1 To 3
