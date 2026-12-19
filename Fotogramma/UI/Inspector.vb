@@ -302,6 +302,19 @@ Namespace UI
         ' ---------------- Εφέ (FX) ----------------
 
         ''' <summary>Για τον αυτόματο έλεγχο: τιμές όλων των λιστών (ComboBox) του inspector.</summary>
+        Friend Function FirstCombo() As ComboBox
+            Dim found As ComboBox = Nothing
+            Dim walk As Action(Of Control) = Nothing
+            walk = Sub(ctl As Control)
+                       For Each ch As Control In ctl.Controls
+                           If found Is Nothing AndAlso TypeOf ch Is ComboBox AndAlso ch.Visible Then found = DirectCast(ch, ComboBox)
+                           walk(ch)
+                       Next
+                   End Sub
+            walk(Me)
+            Return found
+        End Function
+
         Friend Function DumpCombos() As String
             Dim list As New List(Of String)
             Dim walk As Action(Of Control) = Nothing

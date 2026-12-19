@@ -116,9 +116,14 @@ Namespace UI
                         cb.FlatStyle = FlatStyle.Flat
                         If Dark AndAlso cb.DropDownStyle = ComboBoxStyle.DropDownList AndAlso cb.DrawMode = DrawMode.Normal Then
                             ' Τα DropDownList δεν δέχονται σκούρο φόντο από μόνα τους.
-                            cb.DrawMode = DrawMode.OwnerDrawFixed
-                            cb.ItemHeight = Math.Max(cb.ItemHeight, cb.Font.Height + 4)
-                            AddHandler cb.DrawItem, AddressOf DrawComboItem
+                            ' Η αλλαγή του DrawMode σε έτοιμο παράθυρο το ξαναδημιουργεί και η επιλογή δεν ζωγραφίζεται
+                            ' (κενό πεδίο): ξαναβάζουμε την επιλογή χωρίς συμβάντα.
+                            Dim idx = cb.SelectedIndex
+                            OwnerDraw(cb)
+                            If cb.IsHandleCreated AndAlso idx >= 0 Then
+                                SendMessage(cb.Handle, CB_SETCURSEL, New IntPtr(idx), IntPtr.Zero)
+                                cb.Invalidate()
+                            End If
                         End If
                     End If
                     If TypeOf c Is TextBox Then DirectCast(c, TextBox).BorderStyle = BorderStyle.FixedSingle
@@ -166,6 +171,19 @@ Namespace UI
                     End If
                     If TypeOf c Is Panel AndAlso DirectCast(c, Panel).AutoScroll Then DarkScrollbars(c)
             End Select
+        End Sub
+
+        <Runtime.InteropServices.DllImport("user32.dll")>
+        Private Function SendMessage(h As IntPtr, msg As Integer, w As IntPtr, l As IntPtr) As IntPtr
+        End Function
+        Private Const CB_SETCURSEL As Integer = &H14E
+
+        ''' <summary>Λίστα που ζωγραφίζεται από την εφαρμογή (σκούρο/ανοιχτό θέμα). Καλύτερα πριν δημιουργηθεί το παράθυρό της.</summary>
+        Public Sub OwnerDraw(cb As ComboBox)
+            If cb.DrawMode <> DrawMode.Normal Then Return
+            cb.DrawMode = DrawMode.OwnerDrawFixed
+            cb.ItemHeight = Math.Max(cb.ItemHeight, cb.Font.Height + 4)
+            AddHandler cb.DrawItem, AddressOf DrawComboItem
         End Sub
 
         Private Sub DrawComboItem(sender As Object, e As DrawItemEventArgs)

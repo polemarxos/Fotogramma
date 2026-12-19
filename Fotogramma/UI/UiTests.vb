@@ -133,6 +133,16 @@ Namespace UI
             Pump(f)
             _log.Add("    " & ed.FxDebug())
             _log.Add("    inspector: " & ed.TestInspector.DumpCombos())
+            ' Η λίστα του inspector πρέπει να δείχνει κείμενο στην οθόνη (όχι κενό πεδίο).
+            Dim cbx = ed.TestInspector.FirstCombo()
+            If cbx IsNot Nothing AndAlso cbx.SelectedIndex >= 0 Then
+                Dim bright = TextPixels(cbx)
+                _log.Add("    combo text pixels: " & bright)
+                If bright < 15 Then
+                    _fails += 1
+                    _log.Add("FAIL inspector list shows no text")
+                End If
+            End If
             Dim after = ed.TestProject.AllClips.Count(Function(c) c.Kind = TrackKind.Effect)
             Dim ok = after - before = expectAdded
             If Not ok Then _fails += 1
@@ -151,6 +161,24 @@ Namespace UI
             Catch
             End Try
         End Sub
+
+        Private Function TextPixels(cb As ComboBox) As Integer
+            Dim r = cb.RectangleToScreen(New Rectangle(3, 3, Math.Max(10, cb.Width - 30), cb.Height - 6))
+            Using bmp As New Bitmap(r.Width, r.Height)
+                Using g = Graphics.FromImage(bmp)
+                    g.CopyFromScreen(r.Location, Point.Empty, r.Size)
+                End Using
+                Dim bg = bmp.GetPixel(1, r.Height \ 2)
+                Dim n = 0
+                For y = 0 To r.Height - 1
+                    For x = 0 To r.Width - 1
+                        Dim c = bmp.GetPixel(x, y)
+                        If Math.Abs(CInt(c.R) - bg.R) + Math.Abs(CInt(c.G) - bg.G) + Math.Abs(CInt(c.B) - bg.B) > 150 Then n += 1
+                    Next
+                Next
+                Return n
+            End Using
+        End Function
 
         Private Sub DoubleClick(p As Point)
             _log.Add("    double-click at " & p.ToString())

@@ -39,7 +39,9 @@ Namespace UI
         End Function
 
         Public Function Combo(Optional width As Integer = 220) As ComboBox
-            Return New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = width, .Margin = New Padding(3, 4, 3, 3)}
+            Dim cb As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = width, .Margin = New Padding(3, 4, 3, 3)}
+            Theme.OwnerDraw(cb)   ' από την αρχή, ώστε να μη χρειαστεί αλλαγή μετά (έδειχνε κενό πεδίο)
+            Return cb
         End Function
 
         Public Function Flow(ParamArray controls As Control()) As FlowLayoutPanel
