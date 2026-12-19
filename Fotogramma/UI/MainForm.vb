@@ -170,6 +170,14 @@ Namespace UI
 
         Friend Sub ShowEditorFxList(show As Boolean)
             editor.ShowFxListForDemo(show)
+            If show AndAlso ScreenshotMode AndAlso AppState.Tools.IsAvailable Then
+                ' Περιμένουμε τα δείγματα των εφέ (μόνο όταν υπάρχει ffmpeg, π.χ. στο CI).
+                Dim sw = Diagnostics.Stopwatch.StartNew()
+                While Not editor.FxPreviewsReady AndAlso sw.Elapsed.TotalSeconds < 90
+                    Application.DoEvents()
+                    Threading.Thread.Sleep(30)
+                End While
+            End If
         End Sub
 
         Private Sub UpdateTitle()

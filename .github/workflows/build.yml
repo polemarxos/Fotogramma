@@ -47,12 +47,22 @@ jobs:
           if (!(Test-Path dist/app/Fotogramma.exe)) { throw "Fotogramma.exe missing" }
           if (!(Test-Path dist/app/libvlc/win-x64/libvlc.dll)) { throw "libvlc missing" }
 
+      - name: App copy with ffmpeg for GUI checks
+        shell: pwsh
+        run: |
+          # Αντίγραφο της εφαρμογής με ffmpeg στο tools (δείγματα εφέ). Η έκδοση προς διανομή μένει χωρίς ffmpeg.
+          Copy-Item dist/app dist/uiapp -Recurse
+          Invoke-WebRequest -Uri https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ff.zip
+          Expand-Archive ff.zip -DestinationPath ffx
+          New-Item -ItemType Directory -Force dist/uiapp/tools | Out-Null
+          Get-ChildItem ffx -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination dist/uiapp/tools
+
       - name: GUI screenshots (έλεγχος GUI)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/screenshots | Out-Null
-          $p = Start-Process -FilePath dist/app/Fotogramma.exe -ArgumentList '--screenshots', "$PWD/dist/screenshots" -PassThru -RedirectStandardError dist/screenshots/stderr.txt
-          if (!$p.WaitForExit(180000)) { $p.Kill(); Get-Content dist/screenshots/stderr.txt -ErrorAction SilentlyContinue; throw "Screenshot run timed out" }
+          $p = Start-Process -FilePath dist/uiapp/Fotogramma.exe -ArgumentList '--screenshots', "$PWD/dist/screenshots" -PassThru -RedirectStandardError dist/screenshots/stderr.txt
+          if (!$p.WaitForExit(400000)) { $p.Kill(); Get-Content dist/screenshots/stderr.txt -ErrorAction SilentlyContinue; throw "Screenshot run timed out" }
           Get-Content dist/screenshots/stderr.txt -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "Screenshot run failed: $($p.ExitCode)" }
           $n = (Get-ChildItem dist/screenshots -Filter *.png).Count
@@ -77,12 +87,6 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/uitest | Out-Null
-          # Αντίγραφο της εφαρμογής με ffmpeg στο tools (για τα δείγματα των εφέ). Η έκδοση προς διανομή μένει χωρίς ffmpeg.
-          Copy-Item dist/app dist/uiapp -Recurse
-          Invoke-WebRequest -Uri https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ff.zip
-          Expand-Archive ff.zip -DestinationPath ffx
-          New-Item -ItemType Directory -Force dist/uiapp/tools | Out-Null
-          Get-ChildItem ffx -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination dist/uiapp/tools
           $p = Start-Process -FilePath dist/uiapp/Fotogramma.exe -ArgumentList '--uitest', "$PWD/dist/uitest" -PassThru -RedirectStandardError dist/uitest/stderr.txt
           if (!$p.WaitForExit(300000)) { $p.Kill(); throw "UI test timed out" }
           Get-Content dist/uitest/stderr.txt -ErrorAction SilentlyContinue

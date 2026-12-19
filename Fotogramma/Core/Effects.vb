@@ -149,13 +149,13 @@ Namespace Core
                 Case "lut"
                     If lutPath <> "" AndAlso IO.File.Exists(lutPath) Then lin("lut3d=file=" & TimelineRenderer.FilterPath(lutPath)) Else lin("null")
                 Case "vignette" : lin("vignette=angle=PI/4")
-                Case "grain" : lin("noise=alls=" & CInt(5 + a * 45).ToString(CultureInfo.InvariantCulture) & ":allf=t+u")
+                Case "grain" : lin("noise=c0s=" & CInt(5 + a * 45).ToString(CultureInfo.InvariantCulture) & ":c0f=t+u")   ' μονόχρωμος κόκκος, όπως στο φιλμ
                 Case "sharpen" : lin("unsharp=5:5:" & F(0.5 + a * 2.5))
                 Case "blurfx" : lin("gblur=sigma=" & F((1 + a * 29) * k))
                 Case "glow"
                     list.Add(inLbl & "split[ga" & uid & "][gb" & uid & "]")
                     list.Add("[gb" & uid & "]gblur=sigma=" & F(18 * k) & "[gc" & uid & "]")
-                    list.Add("[ga" & uid & "][gc" & uid & "]blend=all_mode=screen" & outLbl)
+                    list.Add("[ga" & uid & "][gc" & uid & "]blend=c0_mode=screen:c1_mode=normal:c2_mode=normal" & outLbl)   ' μόνο η φωτεινότητα (screen στα χρώματα έβγαζε μωβ)
                 Case "blurbox" : lin("gblur=sigma=" & F((4 + a * 40) * k))
                 Case "pixelate"
                     Dim n = 4 + a * 36

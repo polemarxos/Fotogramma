@@ -568,7 +568,7 @@ Namespace UI
             If _fxPreviewsStarted OrElse Not AppState.Tools.IsAvailable Then Return
             _fxPreviewsStarted = True
             Try
-                Dim dir = Path.Combine(AppPaths.TempDir, "fxprev" & ThumbW & "x" & ThumbH & "v1")
+                Dim dir = Path.Combine(AppPaths.TempDir, "fxprev" & ThumbW & "x" & ThumbH & "v2")
                 Directory.CreateDirectory(dir)
                 Dim a = Path.Combine(dir, "sample_a.png"), b = Path.Combine(dir, "sample_b.png")
                 If Not File.Exists(a) OrElse Not File.Exists(b) Then
@@ -1727,6 +1727,11 @@ Namespace UI
             UpdateUi()
             timeline.ZoomToFit()
         End Sub
+        Friend ReadOnly Property FxPreviewsReady As Boolean
+            Get
+                Return _fxFrames.Count >= Effects.All.Count
+            End Get
+        End Property
         Friend Function FxDebug() As String
             Return "fxList visible=" & fxList.Visible & " size=" & fxList.Size.ToString() & " items=" & fxList.Items.Count &
                    " previews=" & _fxFrames.Count & " screen=" & fxList.RectangleToScreen(fxList.ClientRectangle).ToString()
