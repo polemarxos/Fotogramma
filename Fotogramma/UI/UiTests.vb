@@ -27,6 +27,8 @@ Namespace UI
 
         Public Sub Run(dir As String)
             Directory.CreateDirectory(dir)
+            ' Χωρίς Application.Run δεν υπάρχει το «νήμα του UI» για τα Await: το ορίζουμε όπως στην κανονική εφαρμογή.
+            SynchronizationContext.SetSynchronizationContext(New WindowsFormsSynchronizationContext())
             MainForm.ScreenshotMode = True
             AppState.Settings = New AppSettings With {.Language = "el", .DarkTheme = True}   ' ελληνικά: μεγαλύτερα ονόματα
             Loc.Language = "el"
