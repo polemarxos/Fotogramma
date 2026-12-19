@@ -43,6 +43,23 @@ Namespace UI
                 Dim ed = f.EditorForTest
                 _log.Add("screen " & wa.ToString())
 
+                ' 0. Δείγματα εφέ (αν υπάρχει ffmpeg στο tools).
+                f.ShowEditorFxList(True)
+                Dim sw0 = Diagnostics.Stopwatch.StartNew()
+                While AppState.Tools.IsAvailable AndAlso Not ed.FxDebug().Contains("previews=" & Effects.All.Count) AndAlso sw0.Elapsed.TotalSeconds < 120
+                    Application.DoEvents() : Thread.Sleep(50)
+                End While
+                _log.Add("ffmpeg: " & AppState.Tools.IsAvailable & " · " & ed.FxDebug() & " · " & sw0.Elapsed.TotalSeconds.ToString("0.0") & " s")
+                If AppState.Tools.IsAvailable AndAlso Not ed.FxDebug().Contains("previews=" & Effects.All.Count) Then
+                    _fails += 1 : _log.Add("FAIL fx previews")
+                End If
+                Dim hp = ed.FxNodeScreenPoint("wipe")
+                SetCursorPos(hp.X, hp.Y)
+                For i = 1 To 3
+                    Pump(f)
+                    ScreenShot(f, dir, "uitest_hover" & i)
+                Next
+
                 ' 1. Ένα βίντεο χωρίς κοπές (η περίπτωση του χρήστη): διπλό κλικ σε εφέ.
                 ed.LoadSingleClipForTest() : Pump(f)
                 ed.TestTimeline.Playhead = 3
@@ -61,7 +78,7 @@ Namespace UI
                                                                       Return Sub() Drag(a, b)
                                                                   End Function)
                 ' 4. Μετάβαση χωρίς κοπή: δεν μπαίνει, αλλά λέει γιατί.
-                Check(f, ed, dir, "single: double-click crossfade (no cut)", 0, Function()
+                Check(f, ed, dir, "single: double-click crossfade (no cut -> fade in at start)", 1, Function()
                                                                       Dim pt = ed.FxNodeScreenPoint("crossfade")
                                                                       Return Sub() DoubleClick(pt)
                                                                   End Function)
@@ -119,12 +136,16 @@ Namespace UI
             Dim ok = after - before = expectAdded
             If Not ok Then _fails += 1
             _log.Add(If(ok, "PASS ", "FAIL ") & name & " (FX clips " & before & " -> " & after & ")  status: " & ed.TestStatus)
+            ScreenShot(f, dir, "uitest_" & _log.Count.ToString("00"))
+        End Sub
+
+        Private Sub ScreenShot(f As Form, dir As String, name As String)
             Try
                 Using bmp As New Bitmap(f.Width, f.Height)
                     Using g = Graphics.FromImage(bmp)
                         g.CopyFromScreen(f.Location, Point.Empty, f.Size)
                     End Using
-                    bmp.Save(Path.Combine(dir, "uitest_" & _log.Count.ToString("00") & ".png"), Imaging.ImageFormat.Png)
+                    bmp.Save(Path.Combine(dir, name & ".png"), Imaging.ImageFormat.Png)
                 End Using
             Catch
             End Try

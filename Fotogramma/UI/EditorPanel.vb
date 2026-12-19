@@ -32,8 +32,15 @@ Namespace UI
         Private ReadOnly mediaList As New ListView With {.View = View.LargeIcon, .Dock = DockStyle.Fill, .BorderStyle = BorderStyle.None, .MultiSelect = True,
                                                          .AllowDrop = True, .ShowItemToolTips = True}
         Private ReadOnly thumbs As New ImageList With {.ImageSize = New Size(ThumbW, ThumbH), .ColorDepth = ColorDepth.Depth32Bit}
-        Private ReadOnly fxTree As New TreeView With {.Dock = DockStyle.Fill, .BorderStyle = BorderStyle.None, .ShowLines = False, .ShowRootLines = False,
-                                                      .FullRowSelect = True, .HideSelection = False, .ItemHeight = 24, .Visible = False}
+        Private ReadOnly fxList As New ListView With {.View = View.LargeIcon, .Dock = DockStyle.Fill, .BorderStyle = BorderStyle.None, .MultiSelect = False,
+                                                      .ShowItemToolTips = True, .HideSelection = False, .Visible = False, .ShowGroups = True}
+        Private ReadOnly fxThumbs As New ImageList With {.ImageSize = New Size(ThumbW, ThumbH), .ColorDepth = ColorDepth.Depth32Bit}
+        Private ReadOnly fxHoverTimer As New System.Windows.Forms.Timer With {.Interval = 140}
+        Private ReadOnly _fxFrames As New Dictionary(Of String, Bitmap())
+        Private ReadOnly _fxIndex As New Dictionary(Of String, Integer)
+        Private _fxPreviewsStarted As Boolean
+        Private _fxHover As ListViewItem
+        Private _fxHoverFrame As Integer
         Private ReadOnly monitor As New PreviewMonitor With {.Dock = DockStyle.Fill}
         Private ReadOnly lblProgState As New Label With {.AutoSize = True, .Margin = New Padding(8, 13, 4, 0), .Tag = "muted"}
         Private ReadOnly lblTime As New Label With {.AutoSize = True, .Font = New Font("Consolas", 14.0F, FontStyle.Regular), .Margin = New Padding(8, 7, 2, 0)}
@@ -156,15 +163,39 @@ Namespace UI
                                                Dim files = TryCast(e.Data?.GetData(DataFormats.FileDrop), String())
                                                If files IsNot Nothing Then ImportToBin(files)
                                            End Sub
-            BuildFxTree()
-            AddHandler fxTree.ItemDrag, Sub(s, e)
-                                            Dim n = TryCast(e.Item, TreeNode)
-                                            If n?.Tag IsNot Nothing Then fxTree.DoDragDrop(New DataObject(TimelineControl.FxFormat, CStr(n.Tag)), DragDropEffects.Copy)
+            BuildFxList()
+            fxList.LargeImageList = fxThumbs
+            AddHandler fxList.HandleCreated, Sub() SendMessage(fxList.Handle, LVM_SETICONSPACING, IntPtr.Zero, New IntPtr(((ThumbH + 30) << 16) Or (ThumbW + 10)))
+            AddHandler fxList.ItemDrag, Sub(s, e)
+                                            Dim it = TryCast(e.Item, ListViewItem)
+                                            If it?.Tag Is Nothing Then Return
+                                            SetFxHover(Nothing)
+                                            fxList.DoDragDrop(New DataObject(TimelineControl.FxFormat, CStr(it.Tag)), DragDropEffects.Copy)
                                         End Sub
-            AddHandler fxTree.NodeMouseDoubleClick, Sub(s, e)
-                                                        If e.Node?.Tag IsNot Nothing Then AddEffectAt(CStr(e.Node.Tag), timeline.Playhead, Nothing)
-                                                    End Sub
-            AddHandler fxTree.BeforeCollapse, Sub(s, e) e.Cancel = True
+            AddHandler fxList.MouseDoubleClick, Sub(s, e)
+                                                    Dim it = fxList.GetItemAt(e.X, e.Y)
+                                                    If it?.Tag IsNot Nothing Then AddEffectAt(CStr(it.Tag), timeline.Playhead, Nothing)
+                                                End Sub
+            AddHandler fxList.KeyDown, Sub(s, e)
+                                           If e.KeyCode = Keys.Enter AndAlso fxList.SelectedItems.Count = 1 Then
+                                               AddEffectAt(CStr(fxList.SelectedItems(0).Tag), timeline.Playhead, Nothing)
+                                               e.Handled = True
+                                           End If
+                                       End Sub
+            AddHandler fxList.MouseMove, Sub(s, e) SetFxHover(fxList.GetItemAt(e.X, e.Y))
+            AddHandler fxList.MouseLeave, Sub() SetFxHover(Nothing)
+            AddHandler fxHoverTimer.Tick, Sub() FxHoverTick()
+            Dim fxMenu As New ContextMenuStrip()
+            fxMenu.Items.Add(Loc.L("ed.fx.addhere"), Nothing, Sub()
+                                                                   If fxList.SelectedItems.Count = 1 Then AddEffectAt(CStr(fxList.SelectedItems(0).Tag), timeline.Playhead, Nothing)
+                                                               End Sub)
+            AddHandler fxList.MouseDown, Sub(s, e)
+                                             If e.Button <> MouseButtons.Right Then Return
+                                             Dim it = fxList.GetItemAt(e.X, e.Y)
+                                             If it Is Nothing Then Return
+                                             it.Selected = True
+                                             fxMenu.Show(fxList, e.Location)
+                                         End Sub
             btnFiles = DirectCast(Btn(Loc.L("ed.bin"), Sub() ShowBinPage(False), False, tip, Loc.L("ed.bin.hint"), Icons.Folder), IconButton)
             btnFx = DirectCast(Btn("FX", Sub() ShowBinPage(True), False, tip, Loc.L("ed.fx.hint"), Icons.Filter), IconButton)
             Dim binTabs = Flow(btnFiles, btnFx)
@@ -175,7 +206,7 @@ Namespace UI
             binHint.Text = Loc.L("ed.bin.hint")
             Dim binBody As New Panel With {.Dock = DockStyle.Fill, .Margin = New Padding(0)}
             binBody.Controls.Add(mediaList)
-            binBody.Controls.Add(fxTree)
+            binBody.Controls.Add(fxList)
             Dim bin As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 3}
             bin.RowStyles.Add(New RowStyle(SizeType.AutoSize))
             bin.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
@@ -484,29 +515,157 @@ Namespace UI
 
         Private Sub ShowBinPage(fx As Boolean)
             mediaList.Visible = Not fx
-            fxTree.Visible = fx
+            fxList.Visible = fx
+            If fx Then EnsureFxPreviews()
             btnFiles.Checked = Not fx
             btnFx.Checked = fx
             btnFiles.Invalidate() : btnFx.Invalidate()
         End Sub
 
-        Private Sub BuildFxTree()
-            fxTree.BeginUpdate()
-            fxTree.Nodes.Clear()
+        Private Sub BuildFxList()
+            fxList.BeginUpdate()
+            fxList.Items.Clear()
+            fxList.Groups.Clear()
+            fxThumbs.Images.Clear()
+            _fxIndex.Clear()
             For Each cat In [Enum].GetValues(Of EffectCategory)()
-                Dim n = fxTree.Nodes.Add(Effects.CategoryName(cat))
-                n.NodeFont = New Font(fxTree.Font, FontStyle.Bold)
+                Dim g = fxList.Groups.Add(cat.ToString(), Effects.CategoryName(cat))
                 For Each d In Effects.All.Where(Function(x) x.Category = cat)
-                    Dim child = n.Nodes.Add(Effects.DisplayName(d.Id))
-                    child.Tag = d.Id
-                    child.ToolTipText = Loc.L(If(d.IsTransition, "ed.fx.tip.transition", "ed.fx.tip.effect"))
+                    Dim idx = fxThumbs.Images.Count
+                    Dim frames As Bitmap() = Nothing
+                    fxThumbs.Images.Add(If(_fxFrames.TryGetValue(d.Id, frames), frames(PreviewStill(d)), FxPlaceholder(d)))
+                    Dim it As New ListViewItem(Effects.DisplayName(d.Id), idx, g) With {.Tag = d.Id,
+                        .ToolTipText = Effects.DisplayName(d.Id) & Environment.NewLine & Loc.L(If(d.IsTransition, "ed.fx.tip.transition", "ed.fx.tip.effect"))}
+                    fxList.Items.Add(it)
+                    _fxIndex(d.Id) = idx
                 Next
             Next
-            fxTree.ShowNodeToolTips = True
-            fxTree.ExpandAll()
-            If fxTree.Nodes.Count > 0 Then fxTree.TopNode = fxTree.Nodes(0)
-            fxTree.EndUpdate()
+            fxList.EndUpdate()
         End Sub
+
+        ''' <summary>Το καρέ που δείχνει η λίστα όταν δεν περνά το ποντίκι (μεταβάσεις: η μέση).</summary>
+        Private Shared Function PreviewStill(d As EffectDef) As Integer
+            Return If(d.IsTransition, EffectPreview.Frames \ 2, Math.Min(EffectPreview.Frames - 1, 6))
+        End Function
+
+        Private Function FxPlaceholder(d As EffectDef) As Bitmap
+            Dim bmp As New Bitmap(ThumbW, ThumbH)
+            Using g = Graphics.FromImage(bmp)
+                g.Clear(Color.FromArgb(32, 70, 72))
+                Using p As New Pen(Color.FromArgb(70, 255, 255, 255))
+                    g.DrawRectangle(p, 0, 0, ThumbW - 1, ThumbH - 1)
+                End Using
+                Using b As New SolidBrush(Color.FromArgb(200, 230, 240, 240)), f As New Font(Font.FontFamily, 8.5F)
+                    Dim sf As New StringFormat With {.Alignment = StringAlignment.Center, .LineAlignment = StringAlignment.Center}
+                    g.DrawString(Effects.DisplayName(d.Id), f, b, New RectangleF(4, 0, ThumbW - 8, ThumbH), sf)
+                End Using
+            End Using
+            Return bmp
+        End Function
+
+        ''' <summary>Φτιάχνει (μία φορά, στο παρασκήνιο) τα δείγματα των εφέ με ffmpeg και τα κρατά στον φάκελο temp.</summary>
+        Private Async Sub EnsureFxPreviews()
+            If _fxPreviewsStarted OrElse Not AppState.Tools.IsAvailable Then Return
+            _fxPreviewsStarted = True
+            Try
+                Dim dir = Path.Combine(AppPaths.TempDir, "fxprev" & ThumbW & "x" & ThumbH & "v1")
+                Directory.CreateDirectory(dir)
+                Dim a = Path.Combine(dir, "sample_a.png"), b = Path.Combine(dir, "sample_b.png")
+                If Not File.Exists(a) OrElse Not File.Exists(b) Then
+                    Using s1 = SampleFrame(False), s2 = SampleFrame(True)
+                        s1.Save(a, Imaging.ImageFormat.Png)
+                        s2.Save(b, Imaging.ImageFormat.Png)
+                    End Using
+                End If
+                For Each d In Effects.All
+                    If IsDisposed Then Return
+                    Dim file = Path.Combine(dir, d.Id & ".bmp")
+                    Dim bytes As Byte() = Nothing
+                    If IO.File.Exists(file) Then
+                        bytes = Await IO.File.ReadAllBytesAsync(file)
+                    Else
+                        bytes = Await FfmpegRunner.CaptureBytesAsync(AppState.Tools.FfmpegPath, EffectPreview.Args(d.Id, a, b, ThumbW, ThumbH), CancellationToken.None, 30000)
+                        If bytes IsNot Nothing AndAlso bytes.Length > 54 Then Await IO.File.WriteAllBytesAsync(file, bytes)
+                    End If
+                    If bytes Is Nothing OrElse bytes.Length <= 54 OrElse IsDisposed Then Continue For
+                    Dim frames(EffectPreview.Frames - 1) As Bitmap
+                    Using ms As New MemoryStream(bytes), strip As New Bitmap(ms)
+                        For i = 0 To frames.Length - 1
+                            frames(i) = strip.Clone(New Rectangle(i * ThumbW, 0, ThumbW, Math.Min(ThumbH, strip.Height)), Imaging.PixelFormat.Format24bppRgb)
+                        Next
+                    End Using
+                    _fxFrames(d.Id) = frames
+                    Dim idx As Integer
+                    If _fxIndex.TryGetValue(d.Id, idx) AndAlso idx < fxThumbs.Images.Count Then
+                        fxThumbs.Images(idx) = frames(PreviewStill(d))
+                        fxList.Invalidate()
+                    End If
+                Next
+            Catch ex As Exception
+                AppLog.Write(ex, "fx previews")
+            End Try
+        End Sub
+
+        ''' <summary>Κινούμενο δείγμα του εφέ κάτω από το ποντίκι.</summary>
+        Private Sub FxHoverTick()
+            Dim it = _fxHover
+            If it Is Nothing OrElse Not fxList.Visible Then Return
+            Dim id = CStr(it.Tag)
+            Dim frames As Bitmap() = Nothing
+            If Not _fxFrames.TryGetValue(id, frames) Then Return
+            _fxHoverFrame = (_fxHoverFrame + 1) Mod frames.Length
+            fxThumbs.Images(it.ImageIndex) = frames(_fxHoverFrame)
+            fxList.Invalidate(it.Bounds)
+        End Sub
+
+        Private Sub SetFxHover(it As ListViewItem)
+            If it Is _fxHover Then Return
+            Dim old = _fxHover
+            _fxHover = it
+            _fxHoverFrame = 0
+            If old IsNot Nothing Then
+                Dim frames As Bitmap() = Nothing
+                Dim def = Effects.Find(CStr(old.Tag))
+                If def IsNot Nothing AndAlso _fxFrames.TryGetValue(def.Id, frames) Then
+                    fxThumbs.Images(old.ImageIndex) = frames(PreviewStill(def))
+                    fxList.Invalidate(old.Bounds)
+                End If
+            End If
+            If it Is Nothing Then fxHoverTimer.Stop() Else fxHoverTimer.Start()
+        End Sub
+
+        ''' <summary>Εικόνα-δείγμα για τα εφέ: τοπίο (A) και το ίδιο τοπίο τη νύχτα (B, για τις μεταβάσεις).</summary>
+        Private Shared Function SampleFrame(night As Boolean) As Bitmap
+            Dim bmp As New Bitmap(320, 180)
+            Using g = Graphics.FromImage(bmp)
+                g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias
+                Dim top = If(night, Color.FromArgb(20, 24, 60), Color.FromArgb(255, 150, 80))
+                Dim bottom = If(night, Color.FromArgb(70, 50, 120), Color.FromArgb(60, 90, 160))
+                Using b As New Drawing2D.LinearGradientBrush(New Rectangle(0, 0, 320, 180), top, bottom, 90.0F)
+                    g.FillRectangle(b, 0, 0, 320, 180)
+                End Using
+                Using b As New SolidBrush(If(night, Color.FromArgb(235, 235, 255), Color.FromArgb(255, 232, 160)))
+                    g.FillEllipse(b, If(night, 60, 200), 34, 44, 44)
+                End Using
+                If night Then
+                    Using b As New SolidBrush(Color.White)
+                        For Each pt In {New Point(150, 20), New Point(230, 40), New Point(280, 18), New Point(30, 60), New Point(190, 70)}
+                            g.FillEllipse(b, pt.X, pt.Y, 3, 3)
+                        Next
+                    End Using
+                End If
+                Using b As New SolidBrush(If(night, Color.FromArgb(14, 16, 34), Color.FromArgb(34, 46, 78)))
+                    g.FillPolygon(b, {New Point(0, 180), New Point(0, 125), New Point(70, 82), New Point(140, 130), New Point(205, 98), New Point(320, 140), New Point(320, 180)})
+                End Using
+                Using b As New SolidBrush(If(night, Color.FromArgb(30, 40, 80), Color.FromArgb(60, 120, 170)))
+                    g.FillRectangle(b, 0, 148, 320, 32)
+                End Using
+                Using p As New Pen(Color.FromArgb(120, 255, 255, 255), 2)
+                    g.DrawLine(p, 30, 160, 110, 160) : g.DrawLine(p, 170, 168, 280, 168)
+                End Using
+            End Using
+            Return bmp
+        End Function
 
         ''' <summary>Προσθέτει εφέ από τη λίστα FX (οι μεταβάσεις πάνε στο κοντινότερο σημείο κοπής).</summary>
         Private Sub AddEffectAt(effectId As String, t As Double, track As Track)
@@ -523,6 +682,7 @@ Namespace UI
             _lastKey = ""
             clip = TimelineOps.AddEffect(_project, effectId, t, track)
             If clip Is Nothing Then
+                AppLog.Write("fx not added: " & effectId & " at " & t.ToString("0.00", Globalization.CultureInfo.InvariantCulture))
                 _history.DiscardLast()
                 lblStatus.Text = Loc.L(If(def.IsTransition, "ed.crossfade.none", "ed.fx.novideo"))
                 Media.SystemSounds.Beep.Play()
@@ -531,7 +691,13 @@ Namespace UI
             timeline.Selection.Clear()
             timeline.Selection.Add(clip)
             EndEdit(True)
-            lblStatus.Text = Loc.L("ed.fx.added", Effects.DisplayName(effectId), _project.TrackName(_project.TrackOf(clip)))
+            Dim edge = If(def.IsTransition, TimelineOps.EdgeOf(_project, clip), Nothing)
+            If edge IsNot Nothing AndAlso Not TimelineOps.Transitions(_project).Values.Any(Function(x) x.Fx Is clip) Then
+                lblStatus.Text = Loc.L(If(edge.Value.IsIn, "ed.fx.edge.in", "ed.fx.edge.out"), Effects.DisplayName(effectId))
+            Else
+                lblStatus.Text = Loc.L("ed.fx.added", Effects.DisplayName(effectId), _project.TrackName(_project.TrackOf(clip)))
+            End If
+            AppLog.Write("fx added: " & effectId & " " & clip.Start.ToString("0.00", Globalization.CultureInfo.InvariantCulture) & "–" & clip.End.ToString("0.00", Globalization.CultureInfo.InvariantCulture))
         End Sub
 
         ''' <summary>Μικρογραφία για τη βιβλιοθήκη: εικόνα/καρέ, διάρκεια και σήμα είδους.</summary>
@@ -1557,20 +1723,19 @@ Namespace UI
             timeline.ZoomToFit()
         End Sub
         Friend Function FxDebug() As String
-            Return "fxTree visible=" & fxTree.Visible & " size=" & fxTree.Size.ToString() & " nodes=" & fxTree.GetNodeCount(True) &
-                   " top=" & If(fxTree.TopNode Is Nothing, "-", fxTree.TopNode.Text) & " screen=" & fxTree.RectangleToScreen(fxTree.ClientRectangle).ToString()
+            Return "fxList visible=" & fxList.Visible & " size=" & fxList.Size.ToString() & " items=" & fxList.Items.Count &
+                   " previews=" & _fxFrames.Count & " screen=" & fxList.RectangleToScreen(fxList.ClientRectangle).ToString()
         End Function
-        ''' <summary>Οθόνη (screen) του κόμβου του εφέ στη λίστα FX, αφού γίνει ορατός.</summary>
+        ''' <summary>Οθόνη (screen) του εφέ στη λίστα FX, αφού γίνει ορατό.</summary>
         Friend Function FxNodeScreenPoint(id As String) As Point
             ShowBinPage(True)
-            For Each cat As TreeNode In fxTree.Nodes
-                For Each n As TreeNode In cat.Nodes
-                    If CStr(n.Tag) = id Then
-                        n.EnsureVisible()
-                        Dim b = n.Bounds
-                        Return fxTree.PointToScreen(New Point(b.Left + Math.Min(b.Width \ 2, 30), b.Top + b.Height \ 2))
-                    End If
-                Next
+            For Each it As ListViewItem In fxList.Items
+                If CStr(it.Tag) = id Then
+                    it.EnsureVisible()
+                    Application.DoEvents()
+                    Dim b = it.GetBounds(ItemBoundsPortion.Icon)
+                    Return fxList.PointToScreen(New Point(b.Left + b.Width \ 2, b.Top + b.Height \ 2))
+                End If
             Next
             Return Point.Empty
         End Function

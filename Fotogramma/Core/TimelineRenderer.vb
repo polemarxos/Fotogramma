@@ -235,6 +235,7 @@ Namespace Core
                                       cur = nextLbl
                                   End Sub
                 Dim trans = TimelineOps.Transitions(p)
+                Dim usedFx As New HashSet(Of TimelineClip)(trans.Values.Select(Function(x) x.Fx))
                 Dim outgoing As New Dictionary(Of TimelineClip, TimelineOps.TransitionInfo)
                 For Each kv In trans
                     If Not outgoing.ContainsKey(kv.Value.A) Then outgoing(kv.Value.A) = kv.Value
@@ -345,8 +346,32 @@ Namespace Core
                 For Each ft In p.TracksOf(TrackKind.Effect).Where(Function(x) Not x.Hidden)
                     For Each c In ft.Clips.Where(inRange).Where(Function(x) Not excluded(x)).OrderBy(Function(x) x.Start)
                         Dim def = Effects.Find(c.Effect)
-                        If def Is Nothing OrElse def.IsTransition Then Continue For
+                        If def Is Nothing Then Continue For
                         Dim s0 = Math.Max(0, c.Start - rs), e0 = Math.Min(re - rs + 0.1, c.End - rs)
+                        If def.IsTransition Then
+                            ' Μετάβαση χωρίς κοπή: είσοδος από / έξοδος σε μαύρο (λευκό για «Βύθιση σε λευκό») στο άκρο του βίντεο.
+                            If usedFx.Contains(c) Then Continue For
+                            Dim edge = TimelineOps.EdgeOf(p, c)
+                            If edge Is Nothing OrElse e0 - s0 < 0.01 Then Continue For
+                            Dim ue = nextUid()
+                            Dim full = c.End - c.Start
+                            Dim name = If(c.Effect = "crossfade" OrElse c.Effect = "dipblack" OrElse c.Effect = "dipwhite", "fade", Effects.XfadeName(c))
+                            Dim col = If(c.Effect = "dipwhite", "white", "black")
+                            Dim pix = If(hdrOut, "yuv420p10le", "yuv420p")
+                            ' Όλη η μετάβαση (ακόμη κι αν η απόδοση αρχίζει στη μέση της) και μετά κόβουμε το κομμάτι που χρειάζεται.
+                            Dim cs = c.Start - rs
+                            fc.Add(cur & "split=2[em" & ue & "][ex" & ue & "]")
+                            fc.Add("[ex" & ue & "]trim=start=" & F(Math.Max(0, cs)) & ":end=" & F(c.End - rs) & ",setpts=PTS-STARTPTS," &
+                                   If(cs < 0, "tpad=start_mode=clone:start_duration=" & F(-cs) & ",", "") & "format=" & pix & "[ey" & ue & "]")
+                            fc.Add(String.Format(CultureInfo.InvariantCulture, "color=c={0}:s={1}x{2}:r={3}:d={4},format={5}[ek{6}]", col, W, H, F(fps), F(full), pix, ue))
+                            Dim pair = If(edge.Value.IsIn, "[ek" & ue & "][ey" & ue & "]", "[ey" & ue & "][ek" & ue & "]")
+                            fc.Add(pair & "xfade=transition=" & name & ":duration=" & F(Math.Max(0.04, full - 0.001)) & ":offset=0," &
+                                   "trim=start=" & F(Math.Max(0, -cs)) & ",setpts=PTS-STARTPTS+" & F(Math.Max(0, cs)) & "/TB,format=" & alphaFmt & "[ea" & ue & "]")
+                            Dim nl = "[b" & nextUid() & "]"
+                            fc.Add("[em" & ue & "][ea" & ue & "]overlay=eof_action=pass:format=auto" & nl)
+                            cur = nl
+                            Continue For
+                        End If
                         If c.Effect = "reverse" Then e0 = Math.Min(e0, s0 + Effects.MaxReverseSeconds)
                         If e0 - s0 < 0.01 Then Continue For
                         Dim u = nextUid()

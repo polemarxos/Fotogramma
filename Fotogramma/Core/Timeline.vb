@@ -602,11 +602,26 @@ Namespace Core
             Dim dur = If(duration > 0, duration, def.DefaultDuration)
             Dim s = Math.Max(0, start)
             If def.IsTransition Then
+                ' Στην κοντινότερη κοπή, ή (αν είναι πιο κοντά / δεν υπάρχει κοπή) στην αρχή ή στο τέλος του βίντεο:
+                ' εκεί γίνεται είσοδος από μαύρο ή έξοδος σε μαύρο.
                 Dim cut = FindCut(p, start, Double.MaxValue)
-                If cut Is Nothing Then Return Nothing
-                Dim a = cut.Value.A, b = cut.Value.B
-                dur = Math.Max(0.1, Math.Min(dur, Math.Min(a.Duration, b.Duration)))
-                s = Math.Max(0, cut.Value.T - dur / 2)
+                Dim edge As (IsIn As Boolean, Edge As Double)? = Nothing
+                For Each eg In Edges(p)
+                    If edge Is Nothing OrElse Math.Abs(eg.Edge - start) < Math.Abs(edge.Value.Edge - start) Then edge = eg
+                Next
+                If cut IsNot Nothing AndAlso (edge Is Nothing OrElse Math.Abs(cut.Value.T - start) <= Math.Abs(edge.Value.Edge - start)) Then
+                    Dim a = cut.Value.A, b = cut.Value.B
+                    dur = Math.Max(0.1, Math.Min(dur, Math.Min(a.Duration, b.Duration)))
+                    s = Math.Max(0, cut.Value.T - dur / 2)
+                ElseIf edge IsNot Nothing Then
+                    Dim ev = edge.Value
+                    Dim clip = p.TracksOf(TrackKind.Video).SelectMany(Function(t) t.Clips).
+                               FirstOrDefault(Function(x) Math.Abs(If(ev.IsIn, x.Start, x.End) - ev.Edge) < 0.02)
+                    If clip IsNot Nothing Then dur = Math.Max(0.1, Math.Min(dur, clip.Duration / 2))
+                    s = If(ev.IsIn, ev.Edge, Math.Max(0, ev.Edge - dur))
+                Else
+                    Return Nothing
+                End If
             Else
                 ' Μέσα στο βίντεο: αν η κεφαλή είναι στο τέλος, το εφέ μπαίνει στα τελευταία δευτερόλεπτα.
                 Dim videoEnd = p.TracksOf(TrackKind.Video).SelectMany(Function(t) t.Clips).Select(Function(x) x.End).DefaultIfEmpty(0).Max()
@@ -625,6 +640,36 @@ Namespace Core
             Dim c As New TimelineClip With {.Kind = TrackKind.Effect, .Effect = def.Id, .Amount = def.DefaultAmount, .SourceIn = 0, .SourceOut = dur, .Start = s}
             tr.Clips.Add(c)
             Return c
+        End Function
+
+        ''' <summary>
+        ''' Μετάβαση χωρίς κοπή από κάτω: στην αρχή ενός κλιπ (χωρίς προηγούμενο) = είσοδος από μαύρο/λευκό,
+        ''' στο τέλος (χωρίς επόμενο) = έξοδος. Nothing αν δεν βρίσκεται σε τέτοιο άκρο.
+        ''' </summary>
+        Public Function EdgeOf(p As Project, fx As TimelineClip) As (IsIn As Boolean, Edge As Double)?
+            Dim mid = (fx.Start + fx.End) / 2
+            Dim best As (IsIn As Boolean, Edge As Double)? = Nothing
+            Dim bestD = Double.MaxValue
+            For Each e In Edges(p)
+                ' Το εφέ πρέπει να ακουμπά το άκρο, από τη σωστή πλευρά.
+                Dim ok = If(e.IsIn, fx.Start <= e.Edge + 0.05 AndAlso fx.End > e.Edge + 0.05, fx.End >= e.Edge - 0.05 AndAlso fx.Start < e.Edge - 0.05)
+                If Not ok Then Continue For
+                Dim d = Math.Abs(e.Edge - mid)
+                If d < bestD Then bestD = d : best = e
+            Next
+            Return best
+        End Function
+
+        ''' <summary>Άκρα του βίντεο χωρίς γειτονικό κλιπ (αρχές και τέλη), στο V1… Vn.</summary>
+        Public Function Edges(p As Project) As List(Of (IsIn As Boolean, Edge As Double))
+            Dim list As New List(Of (IsIn As Boolean, Edge As Double))
+            For Each tr In p.TracksOf(TrackKind.Video).Where(Function(x) Not x.Hidden)
+                For Each c In tr.Clips
+                    If Not tr.Clips.Any(Function(x) x IsNot c AndAlso Math.Abs(x.End - c.Start) < 0.02) Then list.Add((True, c.Start))
+                    If Not tr.Clips.Any(Function(x) x IsNot c AndAlso Math.Abs(x.Start - c.End) < 0.02) Then list.Add((False, c.End))
+                Next
+            Next
+            Return list
         End Function
 
         ''' <summary>Το σημείο κοπής (τέλος ενός κλιπ βίντεο = αρχή του επόμενου στο ίδιο κανάλι) πιο κοντά στο t.</summary>
