@@ -1830,6 +1830,14 @@ Namespace UI
                 Return _fxFrames.Count >= Effects.All.Count
             End Get
         End Property
+        Friend Sub UseInternalSubtitleForTest(path As String, stream As Integer)
+            UseInternalSubtitle(path, stream)
+        End Sub
+        Friend Sub ShowProjectInspectorForTest()
+            timeline.Selection.Clear()
+            inspector.ShowFor(_project, Nothing)
+        End Sub
+
         Friend Function FxDebug() As String
             Return "fxList visible=" & fxList.Visible & " size=" & fxList.Size.ToString() & " items=" & fxList.Items.Count &
                    " previews=" & _fxFrames.Count & " screen=" & fxList.RectangleToScreen(fxList.ClientRectangle).ToString()

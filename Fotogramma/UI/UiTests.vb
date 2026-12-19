@@ -230,6 +230,29 @@ Namespace UI
                 If Not okA Then _fails += 1
                 ScreenShot(f, dir, "uitest_batch_audio_tab")
                 b.ShowSettingsTab(0)
+
+                ' Editor: υπότιτλος μέσα στο βίντεο → αρχείο υποτίτλων που ακολουθεί τα κλιπ, και φαίνεται στη λίστα του Inspector.
+                f.SelectTab(True)
+                Dim ed = f.EditorForTest
+                ed.AddFiles({mkv})
+                sw.Restart()
+                While Not ed.TestProject.AllClips.Any(Function(c) c.Kind = TrackKind.Video AndAlso c.Info IsNot Nothing) AndAlso sw.Elapsed.TotalSeconds < 30
+                    Application.DoEvents() : Thread.Sleep(50)
+                End While
+                ed.UseInternalSubtitleForTest(mkv, job.Info.Subtitles(0).Index)
+                sw.Restart()
+                While (ed.TestProject.SubtitlePath = "" OrElse Not File.Exists(ed.TestProject.SubtitlePath)) AndAlso sw.Elapsed.TotalSeconds < 30
+                    Application.DoEvents() : Thread.Sleep(50)
+                End While
+                Dim srtText = If(ed.TestProject.SubtitlePath <> "" AndAlso File.Exists(ed.TestProject.SubtitlePath), File.ReadAllText(ed.TestProject.SubtitlePath), "")
+                Dim okE = srtText.Contains("ΓΕΙΑ ΣΟΥ ΚΟΣΜΕ")
+                _log.Add(If(okE, "PASS", "FAIL") & " editor internal subtitle linked: " & srtText.Length & " chars")
+                If Not okE Then _fails += 1
+                ed.ShowProjectInspectorForTest()
+                Pump(f)
+                Dim dump = ed.TestInspector.DumpCombos()
+                _log.Add("    inspector: " & dump)
+                ScreenShot(f, dir, "uitest_editor_subs")
             Catch ex As Exception
                 _fails += 1
                 _log.Add("FAIL subtitle test: " & ex.ToString())
