@@ -52,6 +52,7 @@ Public Class EdgeTransitionTests
 
     <Fact>
     Public Sub TransitionOnSingleClipGoesToEdges()
+        If Not F.Available Then Return
         Dim p = Project.CreateDefault()
         TimelineOps.AddMedia(p, Source("one.mp4", False), 0)
         ' Κοντά στην αρχή: είσοδος από μαύρο.
@@ -86,6 +87,7 @@ Public Class EdgeTransitionTests
 
     <Fact>
     Public Sub TransitionStillPrefersNearbyCut()
+        If Not F.Available Then Return
         Dim p = Project.CreateDefault()
         Dim a = TimelineOps.AddMedia(p, Source("one.mp4", False), 0)
         TimelineOps.Split(p, 3, {a(0)})
@@ -96,6 +98,7 @@ Public Class EdgeTransitionTests
 
     <Fact>
     Public Sub EffectsWorkOnHdrSource()
+        If Not F.Available Then Return
         Dim p = Project.CreateDefault()
         TimelineOps.AddMedia(p, Source("hlg.mp4", True), 0)
         Dim plain = Luma(p, 2)

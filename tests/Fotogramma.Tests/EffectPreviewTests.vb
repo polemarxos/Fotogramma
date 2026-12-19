@@ -16,6 +16,7 @@ Public Class EffectPreviewTests
     ''' <summary>Κάθε εφέ βγάζει δείγμα: BMP με Frames καρέ σε σειρά, και τα καρέ δεν είναι όλα ίδια (κίνηση/μετάβαση).</summary>
     <Fact>
     Public Sub EveryEffectHasPreviewStrip()
+        If Not F.Available Then Return
         Dim a = Path.Combine(F.Dir, "pa.png"), b = Path.Combine(F.Dir, "pb.png")
         For Each x In {(a, "testsrc2=s=320x180"), (b, "smptebars=s=320x180")}
             If Not File.Exists(x.Item1) Then
