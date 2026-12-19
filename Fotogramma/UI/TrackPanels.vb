@@ -36,6 +36,13 @@ Namespace UI
             If _job IsNot Nothing Then RaiseEvent ApplyAllRequested(_job)
         End Sub
 
+        ''' <summary>Η πρώτη στήλη παίρνει ό,τι περισσεύει, η δεύτερη σταθερό πλάτος.</summary>
+        Protected Shared Sub FitColumns(lv As ListView, second As Integer)
+            If lv.Columns.Count < 2 OrElse lv.ClientSize.Width < 100 Then Return
+            lv.Columns(1).Width = second
+            lv.Columns(0).Width = Math.Max(120, lv.ClientSize.Width - second - 4)
+        End Sub
+
         Protected Sub ShowEmpty(text As String)
             lblEmpty.Text = text
             lblEmpty.Visible = True
@@ -75,13 +82,20 @@ Namespace UI
             Dim tip As New ToolTip()
             tip.SetToolTip(btnAll, Loc.L("subs.applyall.tip"))
 
-            Dim left As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 3}
+            Dim left As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 4}
             left.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
             left.RowStyles.Add(New RowStyle(SizeType.AutoSize))
             left.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+            left.RowStyles.Add(New RowStyle(SizeType.AutoSize))
             left.Controls.Add(lvTracks, 0, 0)
-            left.Controls.Add(Flow(Lbl(Loc.L("subs.burn.label")), cbBurn, btnAll), 0, 1)
-            left.Controls.Add(lblNote, 0, 2)
+            left.Controls.Add(Flow(Lbl(Loc.L("subs.burn.label")), cbBurn), 0, 1)
+            left.Controls.Add(btnAll, 0, 2)
+            left.Controls.Add(lblNote, 0, 3)
+            ' Η σημείωση αναδιπλώνεται στο πλάτος της στήλης· οι στήλες της λίστας γεμίζουν το πλάτος.
+            AddHandler left.SizeChanged, Sub()
+                                             lblNote.MaximumSize = New Size(Math.Max(100, left.Width - 12), 0)
+                                             FitColumns(lvTracks, 150)
+                                         End Sub
 
             Dim right As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 2}
             right.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 50))
@@ -120,6 +134,7 @@ Namespace UI
         End Sub
 
         Public Overrides Sub Bind(job As BatchJob, preset As Preset, editable As Boolean)
+            FitColumns(lvTracks, 150)
             _cts?.Cancel()
             _job = job
             _preset = preset
@@ -299,6 +314,7 @@ Namespace UI
             t.Controls.Add(Flow(btnUp, btnDown, btnPlay, btnAll), 0, 1)
             t.Controls.Add(lblNote, 0, 2)
             body.Controls.Add(t)
+            AddHandler lvTracks.SizeChanged, Sub() FitColumns(lvTracks, 200)
             AddHandler lvTracks.ItemChecked, Sub() Save()
             AddHandler lvTracks.SelectedIndexChanged, Sub() UpdateButtons()
             AddHandler lvTracks.DoubleClick, Sub() TogglePlay()
