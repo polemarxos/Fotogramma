@@ -132,6 +132,7 @@ Namespace UI
             End While
             Pump(f)
             _log.Add("    " & ed.FxDebug())
+            _log.Add("    inspector: " & ed.TestInspector.DumpCombos())
             Dim after = ed.TestProject.AllClips.Count(Function(c) c.Kind = TrackKind.Effect)
             Dim ok = after - before = expectAdded
             If Not ok Then _fails += 1

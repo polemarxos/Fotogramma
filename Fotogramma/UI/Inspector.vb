@@ -301,6 +301,21 @@ Namespace UI
 
         ' ---------------- Εφέ (FX) ----------------
 
+        ''' <summary>Για τον αυτόματο έλεγχο: τιμές όλων των λιστών (ComboBox) του inspector.</summary>
+        Friend Function DumpCombos() As String
+            Dim list As New List(Of String)
+            Dim walk As Action(Of Control) = Nothing
+            walk = Sub(ctl As Control)
+                       For Each ch As Control In ctl.Controls
+                           Dim cb = TryCast(ch, ComboBox)
+                           If cb IsNot Nothing Then list.Add("[" & cb.SelectedIndex & "/" & cb.Items.Count & " '" & cb.Text & "' " & cb.DrawMode.ToString() & " h=" & cb.IsHandleCreated & " vis=" & cb.Visible & " size=" & cb.Size.ToString() & "]")
+                           walk(ch)
+                       Next
+                   End Sub
+            walk(Me)
+            Return String.Join(" ", list)
+        End Function
+
         Private Sub BuildEffect(c As TimelineClip)
             Dim def = Effects.Find(c.Effect)
             Header(Effects.DisplayName(c.Effect), Effects.CategoryName(If(def?.Category, EffectCategory.Look)) & " · " & TimingText(c), Icons.Filter)

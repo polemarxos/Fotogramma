@@ -1702,6 +1702,11 @@ Namespace UI
                 Return timeline
             End Get
         End Property
+        Friend ReadOnly Property TestInspector As Inspector
+            Get
+                Return inspector
+            End Get
+        End Property
         Friend ReadOnly Property TestStatus As String
             Get
                 Return lblStatus.Text
