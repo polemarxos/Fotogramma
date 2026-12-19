@@ -20,7 +20,7 @@ Namespace UI
         Private ReadOnly cbBurn As ComboBox = Combo(300)
         Private ReadOnly lvCues As New ListView With {.View = View.Details, .FullRowSelect = True, .Dock = DockStyle.Fill, .HideSelection = False, .MultiSelect = False, .HeaderStyle = ColumnHeaderStyle.Nonclickable}
         Private ReadOnly pic As New PictureBox With {.Dock = DockStyle.Fill, .SizeMode = PictureBoxSizeMode.Zoom, .BackColor = Color.Black}
-        Private ReadOnly lblCues As New Label With {.AutoSize = True, .Tag = "muted", .Margin = New Padding(3, 6, 3, 3)}
+        Private ReadOnly lblCues As New Label With {.AutoSize = False, .Dock = DockStyle.Fill, .Height = 26, .AutoEllipsis = True, .Tag = "muted", .Margin = New Padding(3, 6, 3, 3), .TextAlign = ContentAlignment.MiddleLeft}
         Private ReadOnly chkAll As New CheckBox With {.AutoSize = True}
         Private ReadOnly _burnFiles As New Dictionary(Of Integer, String)
         Private _cts As CancellationTokenSource
@@ -55,7 +55,8 @@ Namespace UI
             _preset = preset
             Text = Loc.L("subs.title", Path.GetFileName(info.Path))
             StartPosition = FormStartPosition.CenterParent
-            Size = New Size(980, 640)
+            Dim wa = Screen.FromPoint(Cursor.Position).WorkingArea
+            Size = New Size(Math.Min(980, wa.Width - 40), Math.Min(640, wa.Height - 40))
             MinimumSize = New Size(760, 480)
             ShowInTaskbar = False
             Icon = AppIcon()
@@ -63,11 +64,11 @@ Namespace UI
             Dim cur = If(current, SubtitleChoice.FromPreset(info, preset))
 
             lvTracks.Columns.Add(Loc.L("subs.col.track"), 300)
-            lvTracks.Columns.Add("", 120)
+            lvTracks.Columns.Add("", 150)
             cbBurn.Items.Add(New Item(Of Integer)(Loc.L("subs.burn.none"), -1))
             For Each s In info.Subtitles
                 Dim flags As New List(Of String)
-                flags.Add(If(s.IsImageSubtitle, Loc.L("subs.image"), "text"))
+                flags.Add(If(s.IsImageSubtitle, Loc.L("subs.image"), Loc.L("subs.text")))
                 If s.IsDefault Then flags.Add(Loc.L("subs.default"))
                 If s.IsForced Then flags.Add(Loc.L("subs.forced"))
                 Dim it As New ListViewItem({s.Describe(), String.Join(", ", flags)}) With {.Tag = s, .Checked = cur.Keep.Contains(s.Index)}

@@ -178,3 +178,14 @@ Public Class SubtitleMapTests
         Assert.Equal(3, m2.BurnIn)
     End Sub
 End Class
+
+Public Class LanguageNameTests
+    <Fact>
+    Public Sub NamesFromThreeLetterCodes()
+        Assert.Equal("Ελληνικά", StreamInfo.LanguageName("gre"))
+        Assert.Equal("Ελληνικά", StreamInfo.LanguageName("ell"))
+        Assert.Equal("English", StreamInfo.LanguageName("eng"))
+        Assert.Equal("", StreamInfo.LanguageName("und"))
+        Assert.Equal("", StreamInfo.LanguageName("zzz"))
+    End Sub
+End Class

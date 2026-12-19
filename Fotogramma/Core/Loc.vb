@@ -326,6 +326,7 @@ Namespace Core
             {"subs.col.burn", ("Κάψιμο", "Burn in")},
             {"subs.default", ("προεπιλογή", "default")},
             {"subs.forced", ("αναγκαστικός", "forced")},
+            {"subs.text", ("κείμενο", "text")},
             {"subs.image", ("εικόνα", "image")},
             {"subs.burn.none", ("Χωρίς κάψιμο", "No burn-in")},
             {"subs.burn.label", ("Κάψιμο στην εικόνα:", "Burn into picture:")},

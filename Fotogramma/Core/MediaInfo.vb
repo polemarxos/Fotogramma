@@ -24,11 +24,35 @@ Namespace Core
             End Get
         End Property
 
+        ''' <summary>Κωδικοί «βιβλιογραφικοί» (ISO 639-2/B) που διαφέρουν από αυτούς των Windows (639-2/T).</summary>
+        Private Shared ReadOnly BibToTerm As New Dictionary(Of String, String) From {
+            {"gre", "ell"}, {"ger", "deu"}, {"fre", "fra"}, {"chi", "zho"}, {"dut", "nld"}, {"cze", "ces"}, {"rum", "ron"}, {"slo", "slk"},
+            {"per", "fas"}, {"alb", "sqi"}, {"arm", "hye"}, {"baq", "eus"}, {"bur", "mya"}, {"geo", "kat"}, {"ice", "isl"}, {"mac", "mkd"},
+            {"mao", "mri"}, {"may", "msa"}, {"tib", "bod"}, {"wel", "cym"}}
+
+        ''' <summary>Όνομα γλώσσας από κωδικό τριών γραμμάτων (π.χ. gre/ell → Ελληνικά, eng → English). "" αν είναι άγνωστος.</summary>
+        Public Shared Function LanguageName(code As String) As String
+            If String.IsNullOrEmpty(code) Then Return ""
+            Dim c = code.ToLowerInvariant()
+            Dim t As String = Nothing
+            If BibToTerm.TryGetValue(c, t) Then c = t
+            Try
+                Dim ci = CultureInfo.GetCultures(CultureTypes.NeutralCultures).FirstOrDefault(Function(x) x.ThreeLetterISOLanguageName = c)
+                If ci Is Nothing OrElse ci.NativeName = "" Then Return ""
+                Return Char.ToUpper(ci.NativeName(0), CultureInfo.InvariantCulture) & ci.NativeName.Substring(1)
+            Catch
+                Return ""
+            End Try
+        End Function
+
         ''' <summary>Σύντομη περιγραφή: "ell · Ελληνικά (SDH) · subrip · προεπιλογή".</summary>
         Public Function Describe() As String
             Dim parts As New List(Of String)
             parts.Add("#" & (KindIndex + 1).ToString(CultureInfo.InvariantCulture))
-            If Language <> "" AndAlso Language <> "und" Then parts.Add(Language)
+            If Language <> "" AndAlso Language <> "und" Then
+                Dim n = LanguageName(Language)
+                parts.Add(If(n <> "", n & " (" & Language & ")", Language))
+            End If
             If Title <> "" Then parts.Add(Title)
             parts.Add(Codec)
             Return String.Join(" · ", parts)
