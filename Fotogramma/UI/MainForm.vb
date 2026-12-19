@@ -208,6 +208,9 @@ Namespace UI
                 Await UpdateFfmpegAsync(False)
             End If
             UpdateStatus()
+            ' Έλεγχος για νέα έκδοση σε ΚΑΘΕ εκκίνηση (χωρίς το API του GitHub, άρα χωρίς όριο κλήσεων),
+            ' παράλληλα με τον έλεγχο της κάρτας γραφικών.
+            Dim updTask = If(AppState.Settings.CheckUpdatesOnStart, CheckAppUpdateAsync(False), Task.CompletedTask)
             Dim encTask = AppState.RefreshEncodersAsync()
             If _startupFiles.Length > 0 Then
                 Dim files = _startupFiles.Where(Function(f) IO.File.Exists(f) OrElse IO.Directory.Exists(f)).ToList()
@@ -219,11 +222,9 @@ Namespace UI
                 End If
             End If
             Await encTask
-            If AppState.Settings.CheckUpdatesOnStart AndAlso DueForCheck(AppState.Settings.LastAppCheckUtc) Then
-                AppState.Settings.LastAppCheckUtc = DateTime.UtcNow
-                AppState.Settings.Save()
-                Await CheckAppUpdateAsync(False)
-            End If
+            Await updTask
+            ' Νέα έκδοση: ερώτηση αμέσως (όχι μόνο μια ένδειξη στη γραμμή κατάστασης).
+            If _latest IsNot Nothing AndAlso AppState.BusyCount = 0 Then InstallUpdate()
         End Sub
 
         ''' <summary>Αναφορά για αποσφαλμάτωση στο πρόχειρο: έκδοση, σύστημα, ffmpeg, κάρτα γραφικών και οι τελευταίες εντολές/σφάλματα.</summary>
@@ -349,6 +350,8 @@ Namespace UI
             Try
                 Dim r = Await AppUpdater.GetLatestAsync(AppState.Http, CancellationToken.None)
                 Dim current = AppUpdater.ParseVersion(AppVersion())
+                AppLog.Write("update check: latest " & r.Version.ToString(3) & ", this " & AppVersion() & If(r.SetupUrl = "", " (no setup file)", ""))
+                AppState.Settings.LastAppCheckUtc = DateTime.UtcNow
                 If AppUpdater.IsNewer(r.Version, current) AndAlso r.SetupUrl <> "" Then
                     _latest = r
                     lblUpdate.Text = Loc.L("update.available", r.Version.ToString(3))
@@ -358,6 +361,7 @@ Namespace UI
                     AppState.ShowInfo(Me, Loc.L("update.none", AppVersion()))
                 End If
             Catch ex As Exception
+                AppLog.Write("update check failed: " & ex.Message)
                 If interactive Then AppState.ShowError(Me, Loc.L("update.fail") & Environment.NewLine & NetError(ex))
             End Try
         End Function
