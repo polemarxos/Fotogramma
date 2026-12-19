@@ -199,10 +199,13 @@ Namespace UI
                 src.Items.Add(New Item(Of String)(Loc.L("ins.subs.filesel", Path.GetFileName(_project.SubtitlePath)), "file"))
             End If
             Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-            For Each c In _project.TracksOf(TrackKind.Video).SelectMany(Function(t) t.Clips)
-                If c.Info Is Nothing OrElse Not seen.Add(c.SourcePath) Then Continue For
+            Dim withSubs = _project.TracksOf(TrackKind.Video).SelectMany(Function(t) t.Clips).
+                           Where(Function(c) c.Info IsNot Nothing AndAlso c.Info.Subtitles.Any(Function(x) Not x.IsImageSubtitle) AndAlso seen.Add(c.SourcePath)).ToList()
+            For Each c In withSubs
                 For Each st In c.Info.Subtitles.Where(Function(x) Not x.IsImageSubtitle)
-                    src.Items.Add(New Item(Of String)(Path.GetFileName(c.SourcePath) & " · " & st.Describe(), "int|" & st.Index.ToString() & "|" & c.SourcePath))
+                    ' Πρώτα η γλώσσα (αυτό που ψάχνει ο χρήστης)· το όνομα του βίντεο μόνο αν υπάρχουν πολλά βίντεο με υπότιτλους.
+                    Dim label = st.Describe() & If(withSubs.Count > 1, " — " & Path.GetFileName(c.SourcePath), "")
+                    src.Items.Add(New Item(Of String)(label, "int|" & st.Index.ToString() & "|" & c.SourcePath))
                 Next
             Next
             Dim curKey = If(_project.SubtitleFromPath <> "", "int|" & _project.SubtitleFromStream.ToString() & "|" & _project.SubtitleFromPath, If(_project.SubtitlePath <> "", "file", ""))
@@ -338,6 +341,28 @@ Namespace UI
         ' ---------------- Εφέ (FX) ----------------
 
         ''' <summary>Για τον αυτόματο έλεγχο: τιμές όλων των λιστών (ComboBox) του inspector.</summary>
+        ''' <summary>Για τον έλεγχο GUI: πόσες λίστες κόβουν ονόματα όταν ανοίξουν (πρέπει 0).</summary>
+        Friend Function CutComboItems() As Integer
+            Dim n = 0
+            Dim walk As Action(Of Control) = Nothing
+            walk = Sub(ctl As Control)
+                       For Each ch As Control In ctl.Controls
+                           Dim cb = TryCast(ch, ComboBox)
+                           If cb IsNot Nothing Then
+                               FitDropDown(cb)
+                               Dim room = Screen.FromControl(cb).WorkingArea.Right - cb.PointToScreen(Point.Empty).X - 8
+                               For Each it In cb.Items
+                                   Dim w = TextRenderer.MeasureText(cb.GetItemText(it), cb.Font).Width + 8
+                                   If w > cb.DropDownWidth AndAlso w <= room Then n += 1
+                               Next
+                           End If
+                           walk(ch)
+                       Next
+                   End Sub
+            walk(Me)
+            Return n
+        End Function
+
         Friend Function FirstCombo() As ComboBox
             Dim found As ComboBox = Nothing
             Dim walk As Action(Of Control) = Nothing

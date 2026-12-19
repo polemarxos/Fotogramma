@@ -41,8 +41,31 @@ Namespace UI
         Public Function Combo(Optional width As Integer = 220) As ComboBox
             Dim cb As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = width, .Margin = New Padding(3, 4, 3, 3)}
             Theme.OwnerDraw(cb)   ' από την αρχή, ώστε να μη χρειαστεί αλλαγή μετά (έδειχνε κενό πεδίο)
+            ' Η λίστα ανοίγει όσο φαρδιά χρειάζεται για τα πλήρη ονόματα (π.χ. μεγάλα ονόματα αρχείων υποτίτλων),
+            ' και η επιλογή που δεν χωρά φαίνεται ολόκληρη σε tooltip.
+            AddHandler cb.DropDown, Sub() FitDropDown(cb)
+            AddHandler cb.MouseEnter, Sub() ShowFullText(cb)
+            AddHandler cb.SelectedIndexChanged, Sub() ShowFullText(cb)
             Return cb
         End Function
+
+        Private ReadOnly _comboTip As New ToolTip()
+
+        Public Sub FitDropDown(cb As ComboBox)
+            Dim w = cb.Width
+            For Each it In cb.Items
+                w = Math.Max(w, TextRenderer.MeasureText(cb.GetItemText(it), cb.Font).Width + 24)
+            Next
+            Dim scr = Screen.FromControl(cb).WorkingArea
+            Dim left = cb.PointToScreen(Drawing.Point.Empty).X
+            cb.DropDownWidth = Math.Max(cb.Width, Math.Min(w, scr.Right - left - 8))
+        End Sub
+
+        Private Sub ShowFullText(cb As ComboBox)
+            Dim t = cb.Text
+            Dim fits = TextRenderer.MeasureText(t, cb.Font).Width + 24 <= cb.Width
+            _comboTip.SetToolTip(cb, If(fits, Nothing, t))
+        End Sub
 
         Public Function Flow(ParamArray controls As Control()) As FlowLayoutPanel
             Dim f As New FlowLayoutPanel With {.AutoSize = True, .AutoSizeMode = AutoSizeMode.GrowAndShrink, .WrapContents = True,

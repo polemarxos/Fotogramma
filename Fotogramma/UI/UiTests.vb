@@ -257,6 +257,9 @@ Namespace UI
                 Dim dump = ed.TestInspector.DumpCombos()
                 _log.Add("    inspector: " & dump)
                 ScreenShot(f, dir, "uitest_editor_subs")
+                Dim cut = ed.TestInspector.CutComboItems()
+                _log.Add(If(cut = 0, "PASS", "FAIL") & " inspector lists show full names when opened (" & cut & " cut)")
+                If cut > 0 Then _fails += 1
             Catch ex As Exception
                 _fails += 1
                 _log.Add("FAIL subtitle test: " & ex.ToString())
