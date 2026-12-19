@@ -46,20 +46,38 @@ Namespace UI
                 ' 1. Ένα βίντεο χωρίς κοπές (η περίπτωση του χρήστη): διπλό κλικ σε εφέ.
                 ed.LoadSingleClipForTest() : Pump(f)
                 ed.TestTimeline.Playhead = 3
-                Check(f, ed, dir, "single: double-click vignette", 1, Sub() DoubleClick(ed.FxNodeScreenPoint("vignette")))
+                Check(f, ed, dir, "single: double-click vignette", 1, Function()
+                                                                      Dim pt = ed.FxNodeScreenPoint("vignette")
+                                                                      Return Sub() DoubleClick(pt)
+                                                                  End Function)
                 ' 2. Σύρσιμο εφέ στο FX1.
-                Check(f, ed, dir, "single: drag sepia to FX1", 1, Sub() Drag(ed.FxNodeScreenPoint("sepia"), TimelinePoint(ed, 30, TrackKind.Effect)))
+                Check(f, ed, dir, "single: drag sepia to FX1", 1, Function()
+                                                                      Dim a = ed.FxNodeScreenPoint("sepia"), b = TimelinePoint(ed, 30, TrackKind.Effect)
+                                                                      Return Sub() Drag(a, b)
+                                                                  End Function)
                 ' 3. Σύρσιμο εφέ πάνω στο V1 (εκεί το αφήνουν συνήθως).
-                Check(f, ed, dir, "single: drag blurfx onto V1", 1, Sub() Drag(ed.FxNodeScreenPoint("blurfx"), TimelinePoint(ed, 50, TrackKind.Video)))
+                Check(f, ed, dir, "single: drag blurfx onto V1", 1, Function()
+                                                                      Dim a = ed.FxNodeScreenPoint("blurfx"), b = TimelinePoint(ed, 50, TrackKind.Video)
+                                                                      Return Sub() Drag(a, b)
+                                                                  End Function)
                 ' 4. Μετάβαση χωρίς κοπή: δεν μπαίνει, αλλά λέει γιατί.
-                Check(f, ed, dir, "single: double-click crossfade (no cut)", 0, Sub() DoubleClick(ed.FxNodeScreenPoint("crossfade")))
+                Check(f, ed, dir, "single: double-click crossfade (no cut)", 0, Function()
+                                                                      Dim pt = ed.FxNodeScreenPoint("crossfade")
+                                                                      Return Sub() DoubleClick(pt)
+                                                                  End Function)
                 _log.Add("    status: " & ed.TestStatus)
 
                 ' 5. Με κοπές (demo): μετάβαση με σύρσιμο πάνω στην κοπή.
                 f.LoadEditorDemo() : Pump(f)
-                Check(f, ed, dir, "demo: drag dipblack onto cut at 8s", 1, Sub() Drag(ed.FxNodeScreenPoint("dipblack"), TimelinePoint(ed, 8, TrackKind.Video)))
+                Check(f, ed, dir, "demo: drag dipblack onto cut at 8s", 1, Function()
+                                                                      Dim a = ed.FxNodeScreenPoint("dipblack"), b = TimelinePoint(ed, 8, TrackKind.Video)
+                                                                      Return Sub() Drag(a, b)
+                                                                  End Function)
                 ed.TestTimeline.Playhead = 25
-                Check(f, ed, dir, "demo: double-click glow", 1, Sub() DoubleClick(ed.FxNodeScreenPoint("glow")))
+                Check(f, ed, dir, "demo: double-click glow", 1, Function()
+                                                                      Dim pt = ed.FxNodeScreenPoint("glow")
+                                                                      Return Sub() DoubleClick(pt)
+                                                                  End Function)
                 f.TopMost = False
                 f.Close()
             End Using
@@ -75,9 +93,11 @@ Namespace UI
             Return tl.PointToScreen(tl.PointFor(t, tr))
         End Function
 
-        Private Sub Check(f As Form, ed As EditorPanel, dir As String, name As String, expectAdded As Integer, input As Action)
+        Private Sub Check(f As Form, ed As EditorPanel, dir As String, name As String, expectAdded As Integer, prepare As Func(Of Action))
             Dim before = ed.TestProject.AllClips.Count(Function(c) c.Kind = TrackKind.Effect)
             SetForegroundWindow(f.Handle)
+            Pump(f)
+            Dim input = prepare()   ' οι θέσεις υπολογίζονται στο νήμα του UI
             Pump(f)
             ' Το ποντίκι κινείται από άλλο νήμα, ώστε το DoDragDrop (που μπλοκάρει το νήμα του UI) να δουλεύει κανονικά.
             Dim th As New Thread(Sub()
@@ -94,13 +114,16 @@ Namespace UI
                 Thread.Sleep(10)
             End While
             Pump(f)
+            _log.Add("    " & ed.FxDebug())
             Dim after = ed.TestProject.AllClips.Count(Function(c) c.Kind = TrackKind.Effect)
             Dim ok = after - before = expectAdded
             If Not ok Then _fails += 1
             _log.Add(If(ok, "PASS ", "FAIL ") & name & " (FX clips " & before & " -> " & after & ")  status: " & ed.TestStatus)
             Try
                 Using bmp As New Bitmap(f.Width, f.Height)
-                    f.DrawToBitmap(bmp, New Rectangle(Point.Empty, f.Size))
+                    Using g = Graphics.FromImage(bmp)
+                        g.CopyFromScreen(f.Location, Point.Empty, f.Size)
+                    End Using
                     bmp.Save(Path.Combine(dir, "uitest_" & _log.Count.ToString("00") & ".png"), Imaging.ImageFormat.Png)
                 End Using
             Catch

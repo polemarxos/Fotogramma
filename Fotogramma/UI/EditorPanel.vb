@@ -1556,6 +1556,10 @@ Namespace UI
             UpdateUi()
             timeline.ZoomToFit()
         End Sub
+        Friend Function FxDebug() As String
+            Return "fxTree visible=" & fxTree.Visible & " size=" & fxTree.Size.ToString() & " nodes=" & fxTree.GetNodeCount(True) &
+                   " top=" & If(fxTree.TopNode Is Nothing, "-", fxTree.TopNode.Text) & " screen=" & fxTree.RectangleToScreen(fxTree.ClientRectangle).ToString()
+        End Function
         ''' <summary>Οθόνη (screen) του κόμβου του εφέ στη λίστα FX, αφού γίνει ορατός.</summary>
         Friend Function FxNodeScreenPoint(id As String) As Point
             ShowBinPage(True)
