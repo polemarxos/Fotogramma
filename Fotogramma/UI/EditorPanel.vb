@@ -203,7 +203,8 @@ Namespace UI
             btnFiles = DirectCast(Btn(Loc.L("ed.bin"), Sub() ShowBinPage(False), False, tip, Loc.L("ed.bin.hint"), Icons.Folder), IconButton)
             btnFx = DirectCast(Btn("FX", Sub() ShowBinPage(True), False, tip, Loc.L("ed.fx.hint"), Icons.Filter), IconButton)
             ' Εισαγωγή αρχείων και από εδώ (όχι μόνο με σύρσιμο).
-            btnBinImport = Btn(Loc.L("ed.bin.import"), Sub() ImportMedia(), False, tip, Loc.L("ed.bin.import.tip"), Icons.Add)
+            ' Μόνο εικονίδιο «+»: η στήλη είναι στενή και τα «Αρχεία»/«FX» πρέπει να χωρούν.
+            btnBinImport = IconBtn(Icons.Add, Loc.L("ed.bin.import.tip"), Sub() ImportMedia(), tip, 16)
             Dim binTabs = Flow(btnFiles, btnFx, btnBinImport)
             binTabs.WrapContents = False
             binTabs.Margin = New Padding(4, 4, 4, 2)
@@ -879,7 +880,7 @@ Namespace UI
             If files IsNot Nothing Then AddFiles(files)
         End Sub
 
-        Private btnBinImport As Button
+        Private btnBinImport As Control
         Private btnBinEmpty As Button
 
         ' Το μεγάλο κουμπί «Εισαγωγή» φαίνεται όσο η λίστα αρχείων είναι άδεια.
@@ -1853,7 +1854,10 @@ Namespace UI
 
         Friend ReadOnly Property BinImportVisibleForTest As Boolean
             Get
-                Return btnBinEmpty IsNot Nothing AndAlso btnBinEmpty.Visible AndAlso btnBinImport.Visible
+                ' Και το «+» χωρά ολόκληρο στη στήλη (δεν κόβεται).
+                Dim col = btnBinImport.Parent?.Parent
+                Dim fits = col Is Nothing OrElse col.RectangleToScreen(col.ClientRectangle).Contains(btnBinImport.RectangleToScreen(btnBinImport.ClientRectangle))
+                Return btnBinEmpty IsNot Nothing AndAlso btnBinEmpty.Visible AndAlso btnBinImport.Visible AndAlso fits
             End Get
         End Property
 
