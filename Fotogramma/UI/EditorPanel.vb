@@ -153,6 +153,10 @@ Namespace UI
                                                Dim paths = mediaList.SelectedItems.Cast(Of ListViewItem)().Select(Function(i) CStr(i.Tag)).ToArray()
                                                If paths.Length > 0 Then mediaList.DoDragDrop(New DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy)
                                            End Sub
+            ' Διπλό κλικ σε κενό σημείο της λίστας: εισαγωγή.
+            AddHandler mediaList.MouseDoubleClick, Sub(s, e)
+                                                       If mediaList.GetItemAt(e.X, e.Y) Is Nothing Then ImportMedia()
+                                                   End Sub
             AddHandler mediaList.DoubleClick, Sub()
                                                   Dim paths = mediaList.SelectedItems.Cast(Of ListViewItem)().Select(Function(i) CStr(i.Tag)).ToList()
                                                   If paths.Count > 0 Then AddFiles(paths)
@@ -198,14 +202,23 @@ Namespace UI
                                          End Sub
             btnFiles = DirectCast(Btn(Loc.L("ed.bin"), Sub() ShowBinPage(False), False, tip, Loc.L("ed.bin.hint"), Icons.Folder), IconButton)
             btnFx = DirectCast(Btn("FX", Sub() ShowBinPage(True), False, tip, Loc.L("ed.fx.hint"), Icons.Filter), IconButton)
-            Dim binTabs = Flow(btnFiles, btnFx)
+            ' Εισαγωγή αρχείων και από εδώ (όχι μόνο με σύρσιμο).
+            btnBinImport = Btn(Loc.L("ed.bin.import"), Sub() ImportMedia(), False, tip, Loc.L("ed.bin.import.tip"), Icons.Add)
+            Dim binTabs = Flow(btnFiles, btnFx, btnBinImport)
             binTabs.WrapContents = False
             binTabs.Margin = New Padding(4, 4, 4, 2)
             Dim binHint As New Label With {.AutoSize = True, .Margin = New Padding(8, 4, 4, 8), .Tag = "muted", .MaximumSize = New Size(240, 0)}
             ' Στο FX δεν χρειάζεται οδηγία (οι μικρογραφίες εξηγούν μόνες τους)· στα αρχεία μένει.
-            AddHandler mediaList.VisibleChanged, Sub() binHint.Visible = mediaList.Visible
+            AddHandler mediaList.VisibleChanged, Sub()
+                                                     binHint.Visible = mediaList.Visible
+                                                     UpdateBinEmpty()
+                                                 End Sub
             binHint.Text = Loc.L("ed.bin.hint")
             Dim binBody As New Panel With {.Dock = DockStyle.Fill, .Margin = New Padding(0)}
+            ' Άδεια λίστα αρχείων: μεγάλο κουμπί εισαγωγής στη μέση.
+            btnBinEmpty = Btn(Loc.L("ed.bin.empty"), Sub() ImportMedia(), True, tip, Loc.L("ed.bin.import.tip"), Icons.Import)
+            AddHandler binBody.Resize, Sub() btnBinEmpty.Location = New Point(Math.Max(4, (binBody.Width - btnBinEmpty.Width) \ 2), Math.Max(8, binBody.Height \ 3))
+            binBody.Controls.Add(btnBinEmpty)
             binBody.Controls.Add(mediaList)
             binBody.Controls.Add(fxList)
             Dim bin As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 3}
@@ -531,6 +544,7 @@ Namespace UI
 
         Private Sub UpdateUi()
             SyncLinkedSubtitles()
+            UpdateBinEmpty()
             btnUndo.Enabled = _history.CanUndo
             btnRedo.Enabled = _history.CanRedo
             Dim sel = timeline.Selection.ToList()
@@ -865,7 +879,19 @@ Namespace UI
             If files IsNot Nothing Then AddFiles(files)
         End Sub
 
-        Private Sub ImportMedia()
+        Private btnBinImport As Button
+        Private btnBinEmpty As Button
+
+        ' Το μεγάλο κουμπί «Εισαγωγή» φαίνεται όσο η λίστα αρχείων είναι άδεια.
+        Private Sub UpdateBinEmpty()
+            If btnBinEmpty Is Nothing Then Return
+            Dim show = mediaList.Visible AndAlso mediaList.Items.Count = 0
+            btnBinEmpty.Visible = show
+            If show Then btnBinEmpty.BringToFront()
+        End Sub
+
+        ' Εισαγωγή βίντεο, ήχου ή εικόνων (και από το μενού Αρχείο, Ctrl+I).
+        Public Sub ImportMedia()
             Using dlg As New OpenFileDialog With {.Multiselect = True, .Filter = Loc.L("filter.media"), .Title = Loc.L("ed.tb.import")}
                 If AppState.Settings.LastFolder <> "" AndAlso Directory.Exists(AppState.Settings.LastFolder) Then dlg.InitialDirectory = AppState.Settings.LastFolder
                 If dlg.ShowDialog(FindForm()) = DialogResult.OK Then
@@ -1824,6 +1850,12 @@ Namespace UI
             Next
             Return n
         End Function
+
+        Friend ReadOnly Property BinImportVisibleForTest As Boolean
+            Get
+                Return btnBinEmpty IsNot Nothing AndAlso btnBinEmpty.Visible AndAlso btnBinImport.Visible
+            End Get
+        End Property
 
         Friend ReadOnly Property FxPreviewsReady As Boolean
             Get

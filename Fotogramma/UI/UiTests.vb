@@ -44,6 +44,10 @@ Namespace UI
                 Pump(f)
                 Dim ed = f.EditorForTest
                 _log.Add("screen " & wa.ToString())
+                Dim okImp = ed.BinImportVisibleForTest
+                _log.Add(If(okImp, "PASS", "FAIL") & " empty media list shows Import buttons")
+                If Not okImp Then _fails += 1
+                ScreenShot(f, dir, "uitest_bin_import")
 
                 ' 0. Δείγματα εφέ (αν υπάρχει ffmpeg στο tools).
                 f.ShowEditorFxList(True)

@@ -86,10 +86,11 @@ Namespace UI
 
         Private Sub BuildMenu()
             Dim mFile As New ToolStripMenuItem(Loc.L("menu.file"))
-            mFile.DropDownItems.Add(Loc.L("menu.open.editor"), Nothing, Sub()
-                                                                            ShowTab(True)
-                                                                            OpenForEditor()
-                                                                        End Sub)
+            Dim miImport = DirectCast(mFile.DropDownItems.Add(Loc.L("menu.import.editor"), Nothing, Sub()
+                                                                                                ShowTab(True)
+                                                                                                editor.ImportMedia()
+                                                                                            End Sub), ToolStripMenuItem)
+            miImport.ShortcutKeys = Keys.Control Or Keys.I
             mFile.DropDownItems.Add(Loc.L("menu.open.batch"), Nothing, Sub()
                                                                            ShowTab(False)
                                                                            OpenForBatch()
@@ -133,12 +134,6 @@ Namespace UI
             tabEditor.Checked = editorTab
             tabBatch.Checked = Not editorTab
             tabs.Invalidate()
-        End Sub
-
-        Private Sub OpenForEditor()
-            Using dlg As New OpenFileDialog With {.Multiselect = True, .Filter = Loc.L("filter.media")}
-                If dlg.ShowDialog(Me) = DialogResult.OK Then editor.AddFiles(dlg.FileNames)
-            End Using
         End Sub
 
         Private Sub OpenForBatch()
