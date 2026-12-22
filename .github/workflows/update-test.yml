@@ -1,0 +1,53 @@
+name: Update test
+
+# Χτίζει τον τωρινό κώδικα ως παλιά έκδοση, τον ανοίγει και ελέγχει ότι ενημερώνεται μόνος του στη θέση του
+# από το τελευταίο release (κατεβάζει μόνο το zip, όχι το setup).
+on:
+  workflow_dispatch:
+    inputs:
+      old_version:
+        description: Version to build as
+        default: "2.0.0"
+
+jobs:
+  update:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build as old version
+        shell: pwsh
+        run: |
+          $v = "${{ inputs.old_version }}"
+          dotnet publish Fotogramma/Fotogramma.vbproj -c Release -r win-x64 --self-contained true -p:Version=$v -p:AssemblyVersion="$v.0" -p:FileVersion="$v.0" -o old
+          # ffmpeg στο tools, ώστε η εφαρμογή να μη ζητήσει λήψη στην πρώτη εκκίνηση
+          Invoke-WebRequest -Uri https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ff.zip
+          Expand-Archive ff.zip -DestinationPath ffx
+          New-Item -ItemType Directory -Force old/tools | Out-Null
+          Get-ChildItem ffx -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination old/tools
+      - name: Start and wait for the in-place update
+        shell: pwsh
+        run: |
+          $latest = (gh release view -R polemarxos/Fotogramma --json tagName -q .tagName)
+          Write-Host "Latest release: $latest"
+          $p = Start-Process -FilePath old/Fotogramma.exe -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 2
+            if (Test-Path old/Fotogramma.exe.old) {
+              $fv = (Get-Item old/Fotogramma.exe).VersionInfo.FileVersion
+              Write-Host "Replaced after $($i*2) s, exe version now $fv"
+              if ($fv.StartsWith($latest)) { $ok = $true; break }
+            }
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          $log = Get-ChildItem "$env:APPDATA","$env:LOCALAPPDATA" -Recurse -Filter "*.log" -ErrorAction SilentlyContinue | Where-Object FullName -match "Fotogramma" | Select-Object -First 1
+          if ($log) { Get-Content $log.FullName -Tail 30 }
+          if (!$ok) { throw "The app did not update itself to $latest" }
+          if (Get-ChildItem old -Filter "Fotogramma-Setup*" -Recurse) { throw "Setup was downloaded" }
+          Write-Host "Tools kept: $(Test-Path old/tools/ffmpeg.exe)"
+          if (!(Test-Path old/tools/ffmpeg.exe)) { throw "tools folder was touched" }
+        env:
+          GH_TOKEN: ${{ github.token }}

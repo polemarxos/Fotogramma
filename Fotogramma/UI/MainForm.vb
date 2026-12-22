@@ -53,7 +53,7 @@ Namespace UI
 
             lblFfmpeg.Text = "ffmpeg: …"
             lblGpu.Text = Loc.L("gpu.detecting")
-            AddHandler lblUpdate.Click, Sub() InstallUpdate()
+            AddHandler lblUpdate.Click, Sub() UpdateLabelClicked()
             status.Items.AddRange({lblFfmpeg, New ToolStripStatusLabel("|") With {.ForeColor = Color.Gray}, lblGpu,
                                    New ToolStripStatusLabel With {.Spring = True}, lblUpdate})
 
@@ -218,8 +218,15 @@ Namespace UI
             End If
             Await encTask
             Await updTask
-            ' Νέα έκδοση: ερώτηση αμέσως (όχι μόνο μια ένδειξη στη γραμμή κατάστασης).
-            If _latest IsNot Nothing AndAlso AppState.BusyCount = 0 Then InstallUpdate()
+            ' Νέα έκδοση: όπου γίνεται, εγκαθίσταται μόνη της στο παρασκήνιο (μόνο το zip, όχι το setup) και
+            ' ανοίγει στην επόμενη εκκίνηση· αλλιώς (φάκελος χωρίς δικαίωμα εγγραφής) ερώτηση για το setup.
+            If _latest IsNot Nothing Then
+                If CanInstallInPlace(_latest) Then
+                    Await InstallInPlaceAsync(_latest, False)
+                ElseIf AppState.BusyCount = 0 Then
+                    InstallUpdate()
+                End If
+            End If
         End Sub
 
         ''' <summary>Αναφορά για αποσφαλμάτωση στο πρόχειρο: έκδοση, σύστημα, ffmpeg, κάρτα γραφικών και οι τελευταίες εντολές/σφάλματα.</summary>
@@ -347,11 +354,16 @@ Namespace UI
                 Dim current = AppUpdater.ParseVersion(AppVersion())
                 AppLog.Write("update check: latest " & r.Version.ToString(3) & ", this " & AppVersion() & If(r.SetupUrl = "", " (no setup file)", ""))
                 AppState.Settings.LastAppCheckUtc = DateTime.UtcNow
-                If AppUpdater.IsNewer(r.Version, current) AndAlso r.SetupUrl <> "" Then
+                If _installedVersion IsNot Nothing AndAlso Not AppUpdater.IsNewer(r.Version, _installedVersion) Then
+                    ' Η νέα έκδοση είναι ήδη εγκατεστημένη· περιμένει επανεκκίνηση.
+                    If interactive Then RestartForUpdate()
+                ElseIf AppUpdater.IsNewer(r.Version, current) AndAlso (r.SetupUrl <> "" OrElse r.ZipUrl <> "") Then
                     _latest = r
                     lblUpdate.Text = Loc.L("update.available", r.Version.ToString(3))
                     lblUpdate.Visible = True
-                    If interactive Then InstallUpdate()
+                    If interactive Then
+                        If CanInstallInPlace(r) Then Await InstallInPlaceAsync(r, True) Else InstallUpdate()
+                    End If
                 ElseIf interactive Then
                     AppState.ShowInfo(Me, Loc.L("update.none", AppVersion()))
                 End If
@@ -360,6 +372,77 @@ Namespace UI
                 If interactive Then AppState.ShowError(Me, Loc.L("update.fail") & Environment.NewLine & NetError(ex))
             End Try
         End Function
+
+        Private _installedVersion As Version
+        Private _installing As Boolean
+
+        Private Function CanInstallInPlace(r As ReleaseInfo) As Boolean
+            Return r.ZipUrl <> "" AndAlso r.SumsUrl <> "" AndAlso Not ScreenshotMode AndAlso
+                   AppUpdater.CanWriteAppDir(AppContext.BaseDirectory)
+        End Function
+
+        ''' <summary>
+        ''' Κατεβάζει το φορητό zip της νέας έκδοσης και αντικαθιστά τα αρχεία της εφαρμογής (όπως το LocalMind).
+        ''' Η νέα έκδοση ανοίγει στην επόμενη εκκίνηση· το «Επανεκκίνηση για ενημέρωση» την ανοίγει αμέσως.
+        ''' </summary>
+        Private Async Function InstallInPlaceAsync(r As ReleaseInfo, interactive As Boolean) As Task
+            If _installing Then Return
+            _installing = True
+            Try
+                If interactive Then
+                    Dim notes = If(r.Notes, "").Trim()
+                    If notes.Length > 1200 Then notes = notes.Substring(0, 1200) & "…"
+                    If Not AppState.Confirm(Me, Loc.L("update.q2", r.Version.ToString(3), AppVersion()) & If(notes <> "", Environment.NewLine & Environment.NewLine & notes, "")) Then Return
+                End If
+                lblUpdate.Text = Loc.L("update.downloading", r.Version.ToString(3))
+                lblUpdate.Visible = True
+                Dim zip = Await AppUpdater.DownloadAssetAsync(AppState.Http, r, r.ZipName, r.ZipUrl,
+                                                                Sub(pr) BeginInvoke(Sub() lblUpdate.Text = Loc.L("update.downloading.pct", r.Version.ToString(3), CInt(pr * 100))),
+                                                                CancellationToken.None)
+                lblUpdate.Text = Loc.L("update.installing", r.Version.ToString(3))
+                Dim n = Await Task.Run(Function() AppUpdater.InstallZip(zip, AppContext.BaseDirectory, "Fotogramma.exe"))
+                Try
+                    IO.File.Delete(zip)
+                Catch
+                End Try
+                _installedVersion = r.Version
+                AppLog.Write("update installed in place: " & r.Version.ToString(3) & " (" & n & " files)")
+                lblUpdate.Text = Loc.L("update.restart", r.Version.ToString(3))
+                lblUpdate.Visible = True
+                Notify(Loc.L("update.ready", r.Version.ToString(3)))
+                If interactive Then RestartForUpdate()
+            Catch ex As Exception
+                AppLog.Write("in-place update failed: " & ex.Message)
+                lblUpdate.Text = Loc.L("update.available", r.Version.ToString(3))
+                If interactive Then AppState.ShowError(Me, Loc.L("update.fail") & Environment.NewLine & NetError(ex))
+            Finally
+                _installing = False
+            End Try
+        End Function
+
+        ''' <summary>Ανοίγει τη νέα έκδοση (ρωτά αν τρέχουν εργασίες).</summary>
+        Private Sub RestartForUpdate()
+            If _installedVersion Is Nothing Then Return
+            If AppState.BusyCount > 0 AndAlso Not AppState.Confirm(Me, Loc.L("update.restart.busy")) Then Return
+            If AppState.BusyCount = 0 AndAlso Not AppState.Confirm(Me, Loc.L("update.restart.q", _installedVersion.ToString(3))) Then Return
+            Try
+                Process.Start(New ProcessStartInfo(IO.Path.Combine(AppContext.BaseDirectory, "Fotogramma.exe")) With {.UseShellExecute = True})
+                Application.Exit()
+            Catch ex As Exception
+                AppState.ShowError(Me, ex.Message)
+            End Try
+        End Sub
+
+        ''' <summary>Κλικ στην ένδειξη ενημέρωσης: επανεκκίνηση, εγκατάσταση στη θέση της, ή setup.</summary>
+        Private Async Sub UpdateLabelClicked()
+            If _installedVersion IsNot Nothing Then
+                RestartForUpdate()
+            ElseIf _latest IsNot Nothing AndAlso CanInstallInPlace(_latest) Then
+                Await InstallInPlaceAsync(_latest, True)
+            Else
+                InstallUpdate()
+            End If
+        End Sub
 
         Private Sub InstallUpdate()
             Dim r = _latest

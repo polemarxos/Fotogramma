@@ -54,10 +54,16 @@ Type: filesandordirs; Name: "{app}\libvlc"
 [Dirs]
 ; Το ffmpeg κατεβαίνει στο tools δίπλα στο exe· στο Program Files πρέπει να μπορούν να γράψουν οι χρήστες.
 Name: "{app}\tools"; Permissions: users-modify
+; Η εφαρμογή ενημερώνεται μόνη της στη θέση της (όπως το LocalMind): ο φάκελός της πρέπει να είναι εγγράψιμος.
+Name: "{app}"; Permissions: users-modify
 
 [UninstallDelete]
 ; Τα εργαλεία (ffmpeg) που κατέβασε η εφαρμογή στον φάκελο tools
 Type: filesandordirs; Name: "{app}\tools"
+; Υπολείμματα της αυτόματης ενημέρωσης
+Type: files; Name: "{app}\*.old"
+Type: filesandordirs; Name: "{app}\_update"
+Type: filesandordirs; Name: "{app}\libvlc"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

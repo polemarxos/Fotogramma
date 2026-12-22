@@ -11,6 +11,8 @@ Module Program
         Application.SetCompatibleTextRenderingDefault(False)
         AddHandler Application.ThreadException, Sub(s, e) ShowCrash(e.Exception)
         AddHandler AppDomain.CurrentDomain.UnhandledException, Sub(s, e) ShowCrash(TryCast(e.ExceptionObject, Exception))
+        ' Αρχεία .old της προηγούμενης ενημέρωσης (η εφαρμογή ενημερώνεται στη θέση της).
+        Core.AppUpdater.CleanupOldFiles(AppContext.BaseDirectory)
         Try
             LibVLCSharp.Shared.Core.Initialize()
         Catch
