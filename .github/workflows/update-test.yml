@@ -49,5 +49,14 @@ jobs:
           if (Get-ChildItem old -Filter "Fotogramma-Setup*" -Recurse) { throw "Setup was downloaded" }
           Write-Host "Tools kept: $(Test-Path old/tools/ffmpeg.exe)"
           if (!(Test-Path old/tools/ffmpeg.exe)) { throw "tools folder was touched" }
+          # Η επόμενη εκκίνηση: ανοίγει η νέα έκδοση, δουλεύει, και τα .old σβήνονται.
+          Start-Sleep -Seconds 3
+          $p2 = Start-Process -FilePath old/Fotogramma.exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($p2.HasExited) { throw "The updated app closed (exit $($p2.ExitCode))" }
+          $left = @(Get-ChildItem old -Recurse -Filter "*.old" | Where-Object { $_.FullName -notmatch "\\tools\\" })
+          Write-Host "Updated app running; .old files left: $($left.Count)"
+          Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+          if ($left.Count -gt 0) { $left | Select-Object -First 5 | ForEach-Object { Write-Host $_.FullName }; throw ".old files were not cleaned up" }
         env:
           GH_TOKEN: ${{ github.token }}
