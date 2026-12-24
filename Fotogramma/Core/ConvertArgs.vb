@@ -408,12 +408,14 @@ Namespace Core
         End Function
 
         ''' <summary>Μετατροπή HDR (PQ/HLG, BT.2020) σε SDR BT.709 με tone mapping (zscale + tonemap).</summary>
+        ' Mobius: τα μεσαία φωτεινά μένουν όπως είναι (σωστά χρώματα) και συμπιέζονται μόνο τα πολύ φωτεινά (μέχρι 1000 nits = peak 10).
+        ' Το hable που υπήρχε πριν έβγαζε όλη την εικόνα ξεθωριασμένη και σκοτεινή.
         Public Function ToneMapFilter(info As MediaInfo) As String
             Dim c = ColorArgs(info)
             Dim tin = c(3)
             Dim pin = If(c(1) = "bt2020", "bt2020", "bt709")
             Return "zscale=tin=" & tin & ":pin=" & pin & ":min=bt2020nc:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709," &
-                   "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+                   "tonemap=tonemap=mobius:param=0.6:desat=0:peak=10,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
         End Function
 
         ''' <summary>Χρωματικές ετικέτες HDR της πηγής (με λογικές τιμές αν λείπουν).</summary>
