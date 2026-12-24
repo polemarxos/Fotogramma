@@ -275,6 +275,7 @@ Namespace UI
             _cropDown = p
             _cropOrig = r
             If _cropDrag = 9 Then _crop = New RectangleF(Clamp(p.X, _srcW), Clamp(p.Y, _srcH), 0, 0)
+            AppLog.Write("crop down at " & e.Location.ToString() & " handle " & _cropDrag & " canvas " & canvas.ClientSize.ToString() & " image " & CropImageRect().ToString())
         End Sub
 
         Private Shared Function Clamp(v As Single, max As Integer) As Single
@@ -347,6 +348,7 @@ Namespace UI
         End Sub
 
         Friend Sub CropMouseUp(e As MouseEventArgs)
+            AppLog.Write("crop up at " & e.Location.ToString() & " handle " & _cropDrag & " rect " & _crop.ToString())
             If _cropDrag = 9 AndAlso (_crop.Width < 16 OrElse _crop.Height < 16) Then _crop = _cropOrig
             _cropDrag = -1
             _crop = Normalized(_crop)

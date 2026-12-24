@@ -272,6 +272,7 @@ Namespace UI
                 End While
                 Pump(f)
                 Dim fromPt = mon.CropScreenPoint(1280, 720), toPt = mon.CropScreenPoint(960, 540)
+                _log.Add("    crop drag " & fromPt.ToString() & " -> " & toPt.ToString())
                 Dim th As New Thread(Sub() Drag(fromPt, toPt))
                 th.Start()
                 While th.IsAlive
