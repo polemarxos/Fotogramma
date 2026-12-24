@@ -379,7 +379,7 @@ Namespace Core
                 If Not audioOnly Then
                     If inf.HasVideo Then
                         fc.Add(String.Format(CultureInfo.InvariantCulture,
-                            "[{0}:{1}]scale={2}:{3}:force_original_aspect_ratio=decrease,pad={2}:{3}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={4},format=yuv420p[v{0}]",
+                            "[{0}:{1}]scale={2}:{3}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={2}:{3}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={4},format=yuv420p[v{0}]",
                             i, FirstVideoIndex(inf), w, h, fpsText))
                     Else
                         fc.Add(String.Format(CultureInfo.InvariantCulture,

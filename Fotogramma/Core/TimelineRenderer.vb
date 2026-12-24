@@ -306,7 +306,7 @@ Namespace Core
                                 chain.Add("tpad=start_mode=clone:start_duration=" & F(padIn) & ":stop_mode=clone:stop_duration=" & F(padOut))
                             End If
                             If Not c.HasTransform() Then
-                                chain.Add(String.Format(CultureInfo.InvariantCulture, "scale={0}:{1}:force_original_aspect_ratio=decrease", W, H))
+                                chain.Add(String.Format(CultureInfo.InvariantCulture, "scale={0}:{1}:force_original_aspect_ratio=decrease:force_divisible_by=2", W, H))   ' ζυγές διαστάσεις: αλλιώς το zscale (HDR) και το yuv420p αποτυγχάνουν
                                 chain.Add("setsar=1")
                                 If c.Info IsNot Nothing AndAlso c.Info.IsHdr AndAlso Not hdrOut Then chain.Add(ConvertArgs.ToneMapFilter(c.Info))
                                 chain.Add("format=" & alphaFmt)

@@ -109,3 +109,46 @@ Public Class EdgeTransitionTests
         Assert.True(Luma(p, 0.02) < 25, "fade in on HDR")
     End Sub
 End Class
+
+''' <summary>Περικοπή με αναλογία που δίνει περιττό πλάτος στο τελικό μέγεθος (π.χ. 1336×822 → 1463×900) σε HDR: έσπαγε το zscale.</summary>
+Public Class OddCropTests
+    Implements IClassFixture(Of FfmpegFixture)
+
+    Private ReadOnly F As FfmpegFixture
+
+    Public Sub New(f As FfmpegFixture)
+        Me.F = f
+    End Sub
+
+    <Theory>
+    <InlineData(True)>
+    <InlineData(False)>
+    Public Sub OddFitAfterCropRenders(hdr As Boolean)
+        If Not F.Available Then Return
+        Dim path = IO.Path.Combine(F.Dir, If(hdr, "odd_hlg.mp4", "odd_sdr.mp4"))
+        If Not IO.File.Exists(path) Then
+            Dim a As New List(Of String) From {"-y", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=3"}
+            If hdr Then
+                a.AddRange({"-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error",
+                            "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc"})
+            Else
+                a.AddRange({"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"})
+            End If
+            a.Add(path)
+            Dim r = New FfmpegRunner().RunAsync(F.Tools.FfmpegPath, a, 3, Nothing, Threading.CancellationToken.None).GetAwaiter().GetResult()
+            Assert.True(r.Success, r.ErrorText)
+        End If
+        Dim info = F.Tools.ProbeAsync(path, Threading.CancellationToken.None).GetAwaiter().GetResult()
+        Dim p = Project.CreateDefault()
+        Dim clip = TimelineOps.AddMedia(p, info, 0)(0)
+        clip.Crop = New CropRect With {.X = 270, .Y = 177, .Width = 668, .Height = 411}   ' 668/411 × 900 = 1462.8
+        Dim png = IO.Path.Combine(F.Dir, "odd_" & hdr.ToString() & ".png")
+        Dim err As String = Nothing
+        For Each opt In {New RenderOptions With {.FrameAt = 1, .TempDir = F.Dir}, New RenderOptions With {.FrameAt = 1, .Preview = True, .PreviewSize = 900, .TempDir = F.Dir}}
+            Dim b = TimelineRenderer.Build(p, BuiltInPresets.All(True)(1), png, New String() {}, opt, err)
+            Assert.True(b IsNot Nothing, err)
+            Dim r = New FfmpegRunner().RunAsync(F.Tools.FfmpegPath, b.Args, 1, Nothing, Threading.CancellationToken.None).GetAwaiter().GetResult()
+            Assert.True(r.Success, String.Join(" ", b.Args) & vbLf & r.ErrorText)
+        Next
+    End Sub
+End Class
