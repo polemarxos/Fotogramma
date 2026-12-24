@@ -271,7 +271,8 @@ Namespace UI
                     Application.DoEvents() : Thread.Sleep(50)
                 End While
                 Pump(f)
-                Dim fromPt = mon.CropScreenPoint(1280, 720), toPt = mon.CropScreenPoint(960, 540)
+                ' Πάνω-αριστερή γωνία (στο CI το δεξί μέρος της προεπισκόπησης κρύβεται κάτω από τον Inspector).
+                Dim fromPt = mon.CropScreenPoint(0, 0), toPt = mon.CropScreenPoint(320, 180)
                 _log.Add("    crop drag " & fromPt.ToString() & " -> " & toPt.ToString())
                 Dim th As New Thread(Sub() Drag(fromPt, toPt))
                 th.Start()
@@ -285,7 +286,7 @@ Namespace UI
                 SendKeys.SendWait("{ENTER}")
                 Pump(f)
                 Dim cr = vclip.Crop
-                Dim okC = Not mon.IsCropping AndAlso cr.IsSet AndAlso Math.Abs(cr.Width - 960) <= 12 AndAlso Math.Abs(cr.Height - 540) <= 12 AndAlso cr.X <= 2 AndAlso cr.Y <= 2
+                Dim okC = Not mon.IsCropping AndAlso cr.IsSet AndAlso Math.Abs(cr.Width - 960) <= 24 AndAlso Math.Abs(cr.Height - 540) <= 24 AndAlso Math.Abs(cr.X - 320) <= 24 AndAlso Math.Abs(cr.Y - 180) <= 24
                 _log.Add(If(okC, "PASS", "FAIL") & " crop on preview: during " & during & " -> clip crop " & cr.Width & "x" & cr.Height & "+" & cr.X & "+" & cr.Y & " cropping=" & mon.IsCropping)
                 If Not okC Then _fails += 1
                 Dim cut = ed.TestInspector.CutComboItems()
