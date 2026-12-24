@@ -48,7 +48,11 @@ Namespace UI
             _crop = If(c.Crop.IsSet, New RectangleF(c.Crop.X, c.Crop.Y, c.Crop.Width, c.Crop.Height), New RectangleF(0, 0, _srcW, _srcH))
             _cbAspect.SelectedIndex = 0
             _cropBar.Visible = True
-            _cropBar.BringToFront()
+            ' Η μπάρα πάνω, ο καμβάς γεμίζει το υπόλοιπο (όχι από κάτω της).
+            cover.Visible = False
+            canvas.Visible = True
+            canvas.BringToFront()
+            PerformLayout()
             UpdateCropLabel()
             canvas.Invalidate()
             canvas.Focus()
@@ -73,6 +77,8 @@ Namespace UI
                 End Using
                 old?.Dispose()
                 canvas.Invalidate()
+                AppLog.Write("crop frame " & _cropImg.Width & "x" & _cropImg.Height & " · monitor " & Size.ToString() & " canvas " & canvas.Bounds.ToString() &
+                             " bar " & _cropBar.Bounds.ToString() & " image " & CropImageRect().ToString())
             Catch ex As Exception
                 AppLog.Write(ex, "crop frame")
             End Try
@@ -127,6 +133,7 @@ Namespace UI
             _cropClip = Nothing
             _cropImg?.Dispose() : _cropImg = Nothing
             _cropBar.Visible = False
+            editBox.BringToFront()
             _cropDrag = -1
             canvas.Invalidate()
             If apply Then RaiseEvent EditFinished(Me, EventArgs.Empty) Else RequestFrame()
@@ -182,7 +189,8 @@ Namespace UI
         ' ---------- συντεταγμένες: οθόνη ↔ πηγή ----------
 
         Private Function CropImageRect() As RectangleF
-            Dim top = If(_cropBar IsNot Nothing AndAlso _cropBar.Visible, _cropBar.Height, 0)
+            Dim top = 0
+            If _cropBar IsNot Nothing AndAlso _cropBar.Visible AndAlso _cropBar.Bounds.IntersectsWith(canvas.Bounds) Then top = Math.Max(0, _cropBar.Bottom - canvas.Top)
             Dim cw = canvas.ClientSize.Width, ch = canvas.ClientSize.Height - top
             Dim k = Math.Min(cw / CDbl(_srcW), Math.Max(10, ch) / CDbl(_srcH)) * 0.96
             Dim w = CSng(_srcW * k), h = CSng(_srcH * k)
