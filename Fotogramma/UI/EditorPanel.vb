@@ -359,6 +359,11 @@ Namespace UI
             AddHandler inspector.Changing, Sub(s, key) BeginEdit(key)
             AddHandler inspector.Changed, Sub() EndEdit(False)
             AddHandler inspector.AutoCropRequested, AddressOf AutoCrop
+            AddHandler inspector.CropRequested, Sub(s, c)
+                                                    Pause()
+                                                    monitor.BeginCrop(c)
+                                                End Sub
+            AddHandler monitor.AutoCropRequested, Sub(s, c) AutoCropThenRefresh(c)
             AddHandler inspector.InternalSubtitleRequested, Sub(s, e) UseInternalSubtitle(e.Path, e.Stream)
             AddHandler _cache.Updated, Sub()
                                            If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(Sub()
@@ -1264,6 +1269,15 @@ Namespace UI
             m.Show(timeline, d.Location)
         End Sub
 
+        Private Async Sub AutoCropThenRefresh(c As TimelineClip)
+            AutoCrop(Me, c)
+            ' Περιμένει να τελειώσει η ανίχνευση και περνά το αποτέλεσμα στο πλαίσιο της προεπισκόπησης.
+            Do While _busy
+                Await Task.Delay(150)
+            Loop
+            monitor.RefreshCropFromClip()
+        End Sub
+
         Private Async Sub AutoCrop(sender As Object, c As TimelineClip)
             If _busy OrElse c.Info Is Nothing Then Return
             SetBusy(True, Loc.L("ed.crop.detecting"))
@@ -1866,6 +1880,12 @@ Namespace UI
                 Return _fxFrames.Count >= Effects.All.Count
             End Get
         End Property
+        Friend ReadOnly Property TestMonitor As PreviewMonitor
+            Get
+                Return monitor
+            End Get
+        End Property
+
         Friend Sub UseInternalSubtitleForTest(path As String, stream As Integer)
             UseInternalSubtitle(path, stream)
         End Sub

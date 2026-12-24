@@ -14,7 +14,7 @@ Namespace UI
     ''' Η οθόνη του Editor: δείχνει πάντα το τελικό αποτέλεσμα (καρέ σε παύση, ζωντανή ροή στην αναπαραγωγή).
     ''' Σε παύση, τα κείμενα, τα βίντεο/εικόνες και οι περιοχές θολώματος μετακινούνται, αλλάζουν μέγεθος και περιστρέφονται με το ποντίκι.
     ''' </summary>
-    Public Class PreviewMonitor
+    Partial Public Class PreviewMonitor
         Inherits Panel
 
         ' ---------- σύνδεση με τον Editor ----------
@@ -278,6 +278,7 @@ Namespace UI
 
         ''' <summary>Ζωντανή απόδοση από τη θέση t: ffmpeg σε MPEG-TS, απευθείας στην οθόνη (με ήχο).</summary>
         Public Function StartLive(t As Double) As Boolean
+            If _cropClip IsNot Nothing Then EndCrop(False)
             StopLive()
             CommitEdit(True)
             If MainForm.ScreenshotMode OrElse Project Is Nothing Then Return False
@@ -611,6 +612,7 @@ Namespace UI
         End Class
 
         Friend Sub PaintCanvas(g As Graphics)
+            If _cropClip IsNot Nothing Then PaintCrop(g) : Return
             g.Clear(Color.Black)
             Dim r = ImageRect()
             g.InterpolationMode = InterpolationMode.HighQualityBilinear
@@ -683,6 +685,7 @@ Namespace UI
         ' ================= Ποντίκι =================
 
         Private Sub OnCanvasDown(e As MouseEventArgs)
+            If _cropClip IsNot Nothing Then CropMouseDown(e) : Return
             If _live OrElse Project Is Nothing OrElse e.Button <> MouseButtons.Left Then Return
             CommitEdit(True)
             Dim pc = ToCanvas(e.Location)
@@ -778,6 +781,7 @@ Namespace UI
         End Sub
 
         Private Sub OnCanvasMove(e As MouseEventArgs)
+            If _cropClip IsNot Nothing Then CropMouseMove(e) : Return
             If _drag = DragKind.None Then
                 UpdateCursor(e.Location)
                 Return
@@ -851,6 +855,7 @@ Namespace UI
         End Sub
 
         Private Sub OnCanvasUp(e As MouseEventArgs)
+            If _cropClip IsNot Nothing Then CropMouseUp(e) : Return
             If _drag = DragKind.None Then Return
             Dim changed = _changed
             _drag = DragKind.None
@@ -879,6 +884,7 @@ Namespace UI
         Private _editClip As TimelineClip
 
         Private Sub OnCanvasDoubleClick(e As MouseEventArgs)
+            If _cropClip IsNot Nothing Then Return
             If _live OrElse Project Is Nothing Then Return
             Dim pc = ToCanvas(e.Location)
             Dim hit = Targets().FirstOrDefault(Function(x) Inside(x, pc) AndAlso x.Clip.Kind = TrackKind.Text)

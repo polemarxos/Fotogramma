@@ -261,6 +261,32 @@ Namespace UI
                 Dim dump = ed.TestInspector.DumpCombos()
                 _log.Add("    inspector: " & dump)
                 ScreenShot(f, dir, "uitest_editor_subs")
+                ' Περικοπή πάνω στην προεπισκόπηση: σύρσιμο της κάτω-δεξιάς γωνίας με πραγματικό ποντίκι, Enter.
+                Dim vclip = ed.TestProject.AllClips.First(Function(c) c.Kind = TrackKind.Video AndAlso c.Info IsNot Nothing AndAlso c.SourcePath = mkv)
+                ed.TestTimeline.Playhead = vclip.Start + 1
+                Dim mon = ed.TestMonitor
+                mon.BeginCrop(vclip)
+                sw.Restart()
+                While Not mon.CropStateForTest().EndsWith("img=True") AndAlso sw.Elapsed.TotalSeconds < 30
+                    Application.DoEvents() : Thread.Sleep(50)
+                End While
+                Pump(f)
+                Dim fromPt = mon.CropScreenPoint(1280, 720), toPt = mon.CropScreenPoint(960, 540)
+                Dim th As New Thread(Sub() Drag(fromPt, toPt))
+                th.Start()
+                While th.IsAlive
+                    Application.DoEvents() : Thread.Sleep(10)
+                End While
+                Pump(f)
+                Dim during = mon.CropStateForTest()
+                ScreenShot(f, dir, "uitest_crop")
+                SetForegroundWindow(f.Handle)
+                SendKeys.SendWait("{ENTER}")
+                Pump(f)
+                Dim cr = vclip.Crop
+                Dim okC = Not mon.IsCropping AndAlso cr.IsSet AndAlso Math.Abs(cr.Width - 960) <= 12 AndAlso Math.Abs(cr.Height - 540) <= 12 AndAlso cr.X <= 2 AndAlso cr.Y <= 2
+                _log.Add(If(okC, "PASS", "FAIL") & " crop on preview: during " & during & " -> clip crop " & cr.Width & "x" & cr.Height & "+" & cr.X & "+" & cr.Y & " cropping=" & mon.IsCropping)
+                If Not okC Then _fails += 1
                 Dim cut = ed.TestInspector.CutComboItems()
                 _log.Add(If(cut = 0, "PASS", "FAIL") & " inspector lists show full names when opened (" & cut & " cut)")
                 If cut > 0 Then _fails += 1

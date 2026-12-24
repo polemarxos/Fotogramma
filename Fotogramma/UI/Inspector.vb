@@ -21,6 +21,8 @@ Namespace UI
         Public Event Changing As EventHandler(Of String)
         Public Event Changed As EventHandler
         Public Event AutoCropRequested As EventHandler(Of TimelineClip)
+        ' Περικοπή με το ποντίκι πάνω στην προεπισκόπηση.
+        Public Event CropRequested As EventHandler(Of TimelineClip)
         ''' <summary>Διαλέχτηκε υπότιτλος μέσα σε βίντεο του έργου (ο Editor τον διαβάζει και τον «δένει» στα κλιπ).</summary>
         Public Event InternalSubtitleRequested As EventHandler(Of SubtitleSourceArgs)
 
@@ -303,22 +305,9 @@ Namespace UI
             Dim fv As New CheckBox With {.Text = Loc.L("ed.flipv"), .AutoSize = True, .Checked = c.FlipV}
             AddHandler fh.CheckedChanged, Sub() Change("fh" & c.Id, Sub() c.FlipH = fh.Checked)
             AddHandler fv.CheckedChanged, Sub() Change("fv" & c.Id, Sub() c.FlipV = fv.Checked)
-            Dim maxW = If(inf?.DisplayWidth, 16384), maxH = If(inf?.DisplayHeight, 16384)
-            Dim nx = Num(0, maxW, c.Crop.X, 0, 58), ny = Num(0, maxH, c.Crop.Y, 0, 58)
-            Dim nw = Num(0, maxW, c.Crop.Width, 0, 58), nh = Num(0, maxH, c.Crop.Height, 0, 58)
-            Dim applyCrop = Sub()
-                                Change("crop" & c.Id, Sub()
-                                                          Dim w = CInt(nw.Value), h = CInt(nh.Value), x = CInt(nx.Value), y = CInt(ny.Value)
-                                                          If w >= 16 AndAlso h >= 16 AndAlso x + w <= maxW AndAlso y + h <= maxH Then
-                                                              c.Crop = New CropRect With {.X = x, .Y = y, .Width = w, .Height = h}
-                                                          Else
-                                                              c.Crop = New CropRect
-                                                          End If
-                                                      End Sub)
-                            End Sub
-            For Each n In {nx, ny, nw, nh}
-                AddHandler n.ValueChanged, Sub() applyCrop()
-            Next
+            ' Περικοπή: στην προεπισκόπηση με το ποντίκι (όχι με αριθμούς)· εδώ μόνο τι ισχύει τώρα.
+            Dim cropInfo = Info(If(c.Crop.IsSet, Loc.L("crop.current", c.Crop.Width, c.Crop.Height, c.Crop.X, c.Crop.Y), Loc.L("crop.none")))
+            Dim cropBtn = Btn(Loc.L("crop.onpreview"), Sub() RaiseEvent CropRequested(Me, c), True, tip, Loc.L("crop.onpreview.tip"))
             Dim autoCrop = Btn(Loc.L("ed.crop.auto"), Sub() RaiseEvent AutoCropRequested(Me, c), False, tip, Loc.L("ed.tip.autocrop"))
             Dim resetCrop = Btn(Loc.L("ed.crop.clear"), Sub()
                                                             Change("crop" & c.Id, Sub() c.Crop = New CropRect)
@@ -327,8 +316,8 @@ Namespace UI
             Section(Loc.L("ed.g.image"),
                     (Loc.L("ed.rotate"), rot),
                     (Loc.L("ed.mirror"), Flow(fh, fv)),
-                    (Loc.L("ins.crop.pos"), NoWrap(Flow(nx, ny))),
-                    (Loc.L("ins.crop.size"), NoWrap(Flow(nw, nh))),
+                    (Loc.L("ins.crop"), cropInfo),
+                    ("", Flow(cropBtn)),
                     ("", Flow(autoCrop, resetCrop)))
             Section(Loc.L("ins.fades"), FadeRows(c))
             If linkedAudio IsNot Nothing Then
