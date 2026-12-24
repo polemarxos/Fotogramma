@@ -40,7 +40,7 @@ Public Class SubtitleChoiceTests
         If Not F.Available Then Return
         Dim info = TwoSubsMkv()
         Assert.Equal(2, info.Subtitles.Count)
-        Assert.Equal("ell", info.Subtitles(0).Language)
+        Assert.Contains(info.Subtitles(0).Language, {"ell", "gre"})   ' οι νέες εκδόσεις του ffmpeg γράφουν τον κωδικό B
         Assert.Equal(1, info.Subtitles(1).KindIndex)
         Assert.Equal("English", info.Subtitles(1).Title)
         Assert.False(info.Subtitles(0).IsImageSubtitle)
@@ -309,7 +309,7 @@ Public Class ExternalSubtitleTests
         Assert.True(r.Success, String.Join(" ", b.Args) & vbLf & r.ErrorText)
         Dim o = F.Tools.ProbeAsync(outPath, Threading.CancellationToken.None).GetAwaiter().GetResult()
         Assert.Single(o.Subtitles)
-        Assert.Equal("ell", o.Subtitles(0).Language)
+        Assert.Contains(o.Subtitles(0).Language, {"ell", "gre"})
         Dim txt = FfmpegRunner.CaptureAsync(F.Tools.FfmpegPath, SubtitleTracks.SrtToStdoutArgs(o, o.Subtitles(0)), Threading.CancellationToken.None).GetAwaiter().GetResult()
         Assert.Contains("ΓΕΙΑ ΣΟΥ ΚΟΣΜΕ", txt.StdOut)
         Assert.Contains("note.subs.burned", b.Notes)

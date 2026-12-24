@@ -444,6 +444,20 @@ Namespace Core
                     Next
                 End If
 
+                If hdrOut Then
+                    ' Τα HDR10 μεταδεδομένα (mastering display, MaxCLL) ζουν πάνω στα καρέ και το overlay κρατά μόνο του
+                    ' κύριου (εδώ ο μαύρος καμβάς που δεν έχει). Χωρίς αυτά οι player δείχνουν το HDR ξεθωριασμένο.
+                    ' Ένα καρέ της HDR πηγής επαναλαμβάνεται ως κύριο και η εικόνα της γραμμής το καλύπτει πλήρως.
+                    a.AddRange({"-ss", F(hdrClip.SourceIn), "-t", "0.5", "-i", hdrClip.SourcePath})
+                    Dim mk = inputIndex : inputIndex += 1
+                    Dim msrc = "[" & mk.ToString(CultureInfo.InvariantCulture) & ":" & If(hdrClip.StreamIndex >= 0, hdrClip.StreamIndex.ToString(CultureInfo.InvariantCulture), "v:0") & "]"
+                    fc.Add(String.Format(CultureInfo.InvariantCulture,
+                        "{0}trim=end_frame=1,scale={1}:{2},setsar=1,format=yuv420p10le,loop=loop=-1:size=1,setpts=N/({3}*TB)[hm]", msrc, W, H, F(fps)))
+                    Dim nextLbl = "[b" & nextUid() & "]"
+                    fc.Add("[hm]" & cur & "overlay=shortest=1:format=auto" & nextLbl)
+                    cur = nextLbl
+                End If
+
                 Dim post2 As New List(Of String)
                 ' Στην προεπισκόπηση φαίνονται πάντα (και όταν θα μπουν ως ξεχωριστό track), για να τους βλέπει ο χρήστης.
                 If p.SubtitlePath <> "" AndAlso (p.BurnSubtitles OrElse opt.Preview OrElse frameMode) AndAlso IO.File.Exists(p.SubtitlePath) Then
