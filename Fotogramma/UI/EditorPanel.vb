@@ -267,6 +267,8 @@ Namespace UI
             transport.Padding = New Padding(4, 4, 4, 2)
             tip.SetToolTip(monitor, Loc.L("ed.mon.program.tip"))
             Dim previewArea As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 2}
+            ' Η στήλη ακολουθεί το πλάτος του χώρου (αλλιώς σε στενά παράθυρα η προεπισκόπηση πήγαινε κάτω από τον Inspector).
+            previewArea.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
             previewArea.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
             previewArea.RowStyles.Add(New RowStyle(SizeType.AutoSize))
             previewArea.Controls.Add(monitor, 0, 0)
